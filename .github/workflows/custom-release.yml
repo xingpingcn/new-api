@@ -1,0 +1,138 @@
+name: Custom New API image
+
+on:
+  push:
+    branches: [custom]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: custom-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GOWORK: 'off'
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: synthetic-test-only
+          MYSQL_DATABASE: newapi_key_test
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -uroot -psynthetic-test-only"
+          --health-interval=5s --health-timeout=5s --health-retries=30
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: newapi_test
+          POSTGRES_PASSWORD: synthetic-test-only
+          POSTGRES_DB: newapi_key_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd="pg_isready -U newapi_test -d newapi_key_test"
+          --health-interval=5s --health-timeout=5s --health-retries=30
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.4'
+      - name: Install web dependencies
+        working-directory: web
+        run: bun install --frozen-lockfile
+      - name: Check frontend and production build
+        working-directory: web
+        run: |
+          bun check -b
+          bun x --no-install oxlint -c .oxlintrc.json src/features/channels/api.ts src/features/channels/types.ts src/features/channels/hooks/use-multi-key-tests.ts src/features/channels/lib/channel-test-options.ts src/features/channels/components/dialogs/multi-key-manage-dialog.tsx src/features/channels/components/dialogs/multi-key-table-row-actions.tsx src/features/channels/components/dialogs/channel-test-dialog.tsx src/features/channels/components/__tests__/multi-key-manage-dialog.test.tsx src/features/usage-logs/lib/format.ts
+          bun run test src/features/channels/components/__tests__/multi-key-manage-dialog.test.tsx src/features/channels/components/__tests__/channel-test-dialog-endpoints.test.tsx
+          bun run build
+      - name: Vet, build and test gateway changes (SQLite)
+        run: |
+          go vet ./controller ./model ./middleware ./router
+          go build ./...
+          go test ./controller ./model ./middleware ./router
+      - name: Verify MySQL
+        env:
+          TEST_CHANNEL_SQL_DSN: 'root:synthetic-test-only@tcp(127.0.0.1:3306)/newapi_key_test?charset=utf8mb4&parseTime=True&loc=Local'
+          TEST_MYSQL_DSN: 'root:synthetic-test-only@tcp(127.0.0.1:3306)/newapi_key_test?charset=utf8mb4&parseTime=True&loc=Local'
+          TEST_TASK_DB_DIALECT: mysql
+        run: go test ./controller ./model -run '^(TestMultiKey|TestScheduledChannel)' -count=1
+      - name: Verify PostgreSQL
+        env:
+          TEST_CHANNEL_SQL_DSN: 'postgres://newapi_test:synthetic-test-only@127.0.0.1:5432/newapi_key_test?sslmode=disable'
+          TEST_POSTGRES_DSN: 'host=127.0.0.1 port=5432 user=newapi_test password=synthetic-test-only dbname=newapi_key_test sslmode=disable'
+          TEST_TASK_DB_DIALECT: postgres
+        run: go test ./controller ./model -run '^(TestMultiKey|TestScheduledChannel)' -count=1
+      - name: Verify concurrent recovery
+        run: go test -race ./controller ./model -run '^(TestMultiKeyHealthCheck|TestMultiKeyManualTestContract|TestMultiKeyProbeDiscardsStaleResults|TestScheduledChannel)' -count=1
+
+  publish:
+    needs: verify
+    if: github.repository == 'xingpingcn/new-api' && github.ref == 'refs/heads/custom'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - name: Set image version
+        run: echo "custom-${GITHUB_SHA:0:12}" > VERSION
+      - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
+      - uses: docker/login-action@c99871dec2022cc055c062a10cc1a1310835ceb4 # v4.3.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish native image
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+        with:
+          context: .
+          platforms: linux/${{ matrix.arch }}
+          push: true
+          tags: ghcr.io/xingpingcn/new-api:sha-${{ github.sha }}-${{ matrix.arch }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/xingpingcn/new-api
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=custom-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=custom-${{ matrix.arch }}
+          provenance: mode=max
+          sbom: true
+
+  manifest:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    steps:
+      - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
+      - uses: docker/login-action@c99871dec2022cc055c062a10cc1a1310835ceb4 # v4.3.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish multi-architecture manifest
+        env:
+          IMAGE: ghcr.io/xingpingcn/new-api
+        run: |
+          docker buildx imagetools create -t "$IMAGE:sha-$GITHUB_SHA" -t "$IMAGE:custom" \
+            "$IMAGE:sha-$GITHUB_SHA-amd64" "$IMAGE:sha-$GITHUB_SHA-arm64"
+          docker buildx imagetools inspect "$IMAGE:sha-$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
