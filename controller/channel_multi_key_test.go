@@ -217,10 +217,11 @@ func TestMultiKeyManualTestContract(t *testing.T) {
 		body        string
 		wantSuccess bool
 		wantIndices []int
+		wantSummary map[string]int
 	}{
-		{name: "all includes manually disabled keys", body: `{"model":"gpt-4o-mini","endpoint_type":"openai","stream":false}`, wantSuccess: true, wantIndices: []int{0, 1, 2}},
-		{name: "index zero is a single-key test", body: `{"key_index":0}`, wantSuccess: true, wantIndices: []int{0}},
-		{name: "failed key is an executed test", body: `{"key_index":1}`, wantSuccess: true, wantIndices: []int{1}},
+		{name: "all includes manually disabled keys", body: `{"model":"gpt-4o-mini","endpoint_type":"openai","stream":false}`, wantSuccess: true, wantIndices: []int{0, 1, 2}, wantSummary: map[string]int{"total": 3, "succeeded": 2, "failed": 1, "auto_enabled": 1, "auto_disabled": 1}},
+		{name: "index zero is a single-key test", body: `{"key_index":0}`, wantSuccess: true, wantIndices: []int{0}, wantSummary: map[string]int{"total": 1, "succeeded": 1, "failed": 0, "auto_enabled": 0, "auto_disabled": 0}},
+		{name: "failed key is an executed test", body: `{"key_index":1}`, wantSuccess: true, wantIndices: []int{1}, wantSummary: map[string]int{"total": 1, "succeeded": 0, "failed": 1, "auto_enabled": 0, "auto_disabled": 0}},
 		{name: "negative index is rejected", body: `{"key_index":-1}`},
 		{name: "out of bounds index is rejected", body: `{"key_index":3}`},
 		{name: "invalid endpoint is rejected", body: `{"endpoint_type":"invalid"}`},
@@ -239,10 +240,12 @@ func TestMultiKeyManualTestContract(t *testing.T) {
 				Success bool `json:"success"`
 				Data    struct {
 					Results []channelKeyTestResult `json:"results"`
+					Summary map[string]int         `json:"summary"`
 				} `json:"data"`
 			}
 			require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
 			assert.Equal(t, tc.wantSuccess, response.Success, recorder.Body.String())
+			assert.Equal(t, tc.wantSummary, response.Data.Summary)
 			indices := make([]int, 0, len(response.Data.Results))
 			for _, result := range response.Data.Results {
 				indices = append(indices, result.KeyIndex)

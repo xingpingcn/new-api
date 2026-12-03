@@ -109,7 +109,27 @@ func TestChannelKeys(c *gin.Context) {
 		results = append(results, result)
 		fresh.UpdateResponseTime(result.LatencyMS)
 	}
-	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"results": results}})
+	summary := struct {
+		Total        int `json:"total"`
+		Succeeded    int `json:"succeeded"`
+		Failed       int `json:"failed"`
+		AutoEnabled  int `json:"auto_enabled"`
+		AutoDisabled int `json:"auto_disabled"`
+	}{Total: len(results)}
+	for _, result := range results {
+		if result.TestSuccess {
+			summary.Succeeded++
+		} else {
+			summary.Failed++
+		}
+		switch result.Action {
+		case "auto_enabled":
+			summary.AutoEnabled++
+		case "auto_disabled":
+			summary.AutoDisabled++
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"results": results, "summary": summary}})
 }
 
 type channelKeyTestResult struct {
