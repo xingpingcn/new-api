@@ -7818,6 +7818,16 @@
     "Zhipu V4": "Zhipu V4",
     "Zoom": "Zoom",
     "Plugin routes": "Маршруты плагина",
-    "{{on}} of {{total}} on": "Включено {{on}} из {{total}}"
+    "{{on}} of {{total}} on": "Включено {{on}} из {{total}}",
+    "Test All Keys": "Проверить все ключи",
+    "Cancel Test": "Отменить проверку",
+    "Test Result": "Результат проверки",
+    "{{time}} ms": "{{time}} мс",
+    "Automatically enabled": "Автоматически включён",
+    "Automatically disabled": "Автоматически отключён",
+    "Key changed during testing. Result not applied.": "Ключ изменён во время проверки. Результат не применён.",
+    "Channel credentials changed during testing. Please retry": "Учётные данные канала изменены. Повторите проверку",
+    "Key tests follow automatic enable and disable settings. Manually disabled keys and channels keep their status.": "Проверки учитывают настройки автоматического включения и отключения. Вручную отключённые ключи и каналы сохраняют статус.",
+    "Tested {{tested}} keys on channel (ID: {{id}})": "Проверено {{tested}} ключей канала (ID: {{id}})"
   }
 }

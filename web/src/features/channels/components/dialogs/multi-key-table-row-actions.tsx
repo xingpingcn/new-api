@@ -26,6 +26,8 @@ type MultiKeyTableRowActionsProps = {
   keyIndex: number
   status: number
   canDelete: boolean
+  disabled?: boolean
+  onTest: (keyIndex: number) => void
   onAction: (action: MultiKeyConfirmAction) => void
 }
 
@@ -34,16 +36,27 @@ export function MultiKeyTableRowActions({
   status,
   canDelete,
   onAction,
+  disabled,
+  onTest,
 }: MultiKeyTableRowActionsProps) {
   const { t } = useTranslation()
   const isEnabled = status === 1
 
   return (
     <div className='flex justify-end gap-2'>
+      <Button
+        variant='outline'
+        size='sm'
+        disabled={disabled}
+        onClick={() => onTest(keyIndex)}
+      >
+        {t('Test')}
+      </Button>
       {isEnabled ? (
         <Button
           variant='outline'
           size='sm'
+          disabled={disabled}
           onClick={() => onAction({ type: 'disable', keyIndex })}
         >
           {t('Disable')}
@@ -52,6 +65,7 @@ export function MultiKeyTableRowActions({
         <Button
           variant='outline'
           size='sm'
+          disabled={disabled}
           onClick={() => onAction({ type: 'enable', keyIndex })}
         >
           {t('Enable')}
@@ -64,7 +78,7 @@ export function MultiKeyTableRowActions({
           if (!canDelete) return
           onAction({ type: 'delete', keyIndex })
         }}
-        disabled={!canDelete}
+        disabled={!canDelete || disabled}
         title={
           canDelete ? undefined : t('No permission to perform this action')
         }

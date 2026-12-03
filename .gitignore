@@ -44,3 +44,16 @@ relaykit/relayconvert/chat_responses_live_local_test.go
 service/openaicompat/chat_responses_live_local_test.go
 go.work
 go.work.sum
+
+# Private runtime configuration and deployment artifacts.
+.env.*
+!.env.example
+!.env.*.example
+*.pem
+*.key
+*.p12
+*.pfx
+/backups/
+/.build-cache/
+/docker-compose.override.yml
+/compose.override.yml

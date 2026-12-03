@@ -101,6 +101,10 @@ func resolveChannelTestUserID(c *gin.Context) (int, error) {
 }
 
 func testChannel(ctx context.Context, channel *model.Channel, testUserID int, testModel string, endpointType string, isStream bool) testResult {
+	return testChannelWithKey(ctx, channel, testUserID, testModel, endpointType, isStream, nil)
+}
+
+func testChannelWithKey(ctx context.Context, channel *model.Channel, testUserID int, testModel string, endpointType string, isStream bool, keyIndex *int) testResult {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -212,7 +216,12 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 	group, _ := model.GetUserGroup(testUserID, false)
 	c.Set("group", group)
 
-	newAPIError := middleware.SetupContextForSelectedChannel(c, channel, testModel)
+	var newAPIError *types.NewAPIError
+	if keyIndex == nil {
+		newAPIError = middleware.SetupContextForSelectedChannel(c, channel, testModel)
+	} else {
+		newAPIError = middleware.SetupContextForChannelKeyTest(c, channel, testModel, *keyIndex)
+	}
 	if newAPIError != nil {
 		return testResult{
 			context:     c,
@@ -499,12 +508,12 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 				testModel,
 				endpointType,
 				httpResp.StatusCode,
-				err,
+				redactChannelTestMessage(channel, err.Error()),
 			))
 			return testResult{
 				context:     c,
 				localErr:    err,
-				newAPIError: types.NewOpenAIError(err, types.ErrorCodeBadResponse, http.StatusInternalServerError),
+				newAPIError: err,
 			}
 		}
 	}
@@ -560,7 +569,7 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 		Group:            info.UsingGroup,
 		Other:            other,
 	})
-	common.SysLog(common.LogText("testing channel #%d, response: \n%s", channel.Id, string(respBody)))
+	common.SysLog(common.LogText("testing channel #%d, response: \n%s", channel.Id, redactChannelTestMessage(channel, string(respBody))))
 	return testResult{
 		context:     c,
 		localErr:    nil,
@@ -963,6 +972,9 @@ type channelTestSummary struct {
 }
 
 func testChannelForHealthCheck(ctx context.Context, channel *model.Channel, testUserID int, allowDisable bool, disableThreshold int64) channelTestSummary {
+	if channel.ChannelInfo.IsMultiKey {
+		return testMultiKeyChannelHealth(ctx, channel, testUserID, allowDisable, disableThreshold)
+	}
 	summary := channelTestSummary{}
 	isChannelEnabled := channel.Status == common.ChannelStatusEnabled
 	tik := time.Now()
@@ -1170,8 +1182,16 @@ func selectChannelsForAutomaticTest(channels []*model.Channel, mode string) []*m
 		if mode == operation_setting.ChannelTestModeAutoBanOnly && !channel.GetAutoBan() {
 			continue
 		}
-		if mode == operation_setting.ChannelTestModePassiveRecovery && channel.Status != common.ChannelStatusAutoDisabled {
-			continue
+		if mode == operation_setting.ChannelTestModePassiveRecovery {
+			needsRecovery := channel.Status == common.ChannelStatusAutoDisabled
+			if channel.ChannelInfo.IsMultiKey && common.AutomaticEnableChannelEnabled {
+				for index := range channel.GetKeys() {
+					needsRecovery = needsRecovery || channel.GetKeyStatus(index) == common.ChannelStatusAutoDisabled
+				}
+			}
+			if !needsRecovery {
+				continue
+			}
 		}
 		selected = append(selected, channel)
 	}

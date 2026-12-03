@@ -7818,6 +7818,16 @@
     "Zhipu V4": "智谱 V4",
     "Zoom": "缩放",
     "Plugin routes": "插件路由",
-    "{{on}} of {{total}} on": "已开启 {{on}}/{{total}}"
+    "{{on}} of {{total}} on": "已开启 {{on}}/{{total}}",
+    "Test All Keys": "测试全部 Key",
+    "Cancel Test": "取消测试",
+    "Test Result": "测试结果",
+    "{{time}} ms": "{{time}} 毫秒",
+    "Automatically enabled": "已自动启用",
+    "Automatically disabled": "已自动禁用",
+    "Key changed during testing. Result not applied.": "测试期间 Key 已更改，结果未应用。",
+    "Channel credentials changed during testing. Please retry": "测试期间渠道凭据已更改，请重试",
+    "Key tests follow automatic enable and disable settings. Manually disabled keys and channels keep their status.": "Key 测试遵循自动启用和禁用设置，手动禁用的 Key 和渠道保持原状态。",
+    "Tested {{tested}} keys on channel (ID: {{id}})": "已测试渠道的 {{tested}} 个 Key（ID：{{id}}）"
   }
 }

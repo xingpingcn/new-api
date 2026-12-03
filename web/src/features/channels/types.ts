@@ -242,6 +242,25 @@ export interface ChannelTestResponse {
   }
 }
 
+export interface ChannelKeyTestParams {
+  key_index?: number
+  model?: string
+  endpoint_type?: string
+  stream?: boolean
+}
+
+export interface ChannelKeyTestResult {
+  key_index: number
+  test_success: boolean
+  latency_ms: number
+  status_code?: number
+  error_code?: string
+  message?: string
+  old_status: number
+  new_status: number
+  action: 'unchanged' | 'auto_enabled' | 'auto_disabled' | 'stale'
+}
+
 export interface ChannelBalanceResponse {
   success: boolean
   message?: string

@@ -7818,6 +7818,16 @@
     "Zhipu V4": "Zhipu V4",
     "Zoom": "Zoom",
     "Plugin routes": "Tuyến của plugin",
-    "{{on}} of {{total}} on": "Đã bật {{on}}/{{total}}"
+    "{{on}} of {{total}} on": "Đã bật {{on}}/{{total}}",
+    "Test All Keys": "Kiểm tra tất cả khóa",
+    "Cancel Test": "Hủy kiểm tra",
+    "Test Result": "Kết quả kiểm tra",
+    "{{time}} ms": "{{time}} ms",
+    "Automatically enabled": "Đã tự động bật",
+    "Automatically disabled": "Đã tự động tắt",
+    "Key changed during testing. Result not applied.": "Khóa đã thay đổi khi kiểm tra. Kết quả chưa được áp dụng.",
+    "Channel credentials changed during testing. Please retry": "Thông tin xác thực kênh đã thay đổi. Vui lòng thử lại",
+    "Key tests follow automatic enable and disable settings. Manually disabled keys and channels keep their status.": "Kiểm tra tuân theo cài đặt tự động bật và tắt. Khóa và kênh bị tắt thủ công giữ nguyên trạng thái.",
+    "Tested {{tested}} keys on channel (ID: {{id}})": "Đã kiểm tra {{tested}} khóa của kênh (ID: {{id}})"
   }
 }

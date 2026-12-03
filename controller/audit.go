@@ -64,6 +64,7 @@ var auditContentTemplates = map[string]string{
 	"channel.tag_batch_set":      "Batch set tag for ${count} channels",
 	"channel.copy":               "Copied channel (source ID: ${sourceId}) to ${name} (new ID: ${id})",
 	"channel.multi_key_manage":   "Multi-key management ${action} on channel (ID: ${id})",
+	"channel.keys_test":          "Tested ${tested} keys on channel (ID: ${id})",
 	"channel.upstream_apply":     "Applied upstream model changes to channel (ID: ${id})",
 	"channel.upstream_apply_all": "Applied upstream model changes to ${count} channels",
 

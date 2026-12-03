@@ -16,8 +16,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import {
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+} from '@tanstack/react-query'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { useEffect, useState } from 'react'
@@ -35,6 +39,7 @@ import { ChannelsProvider, useChannels } from '../channels-provider'
 import { MultiKeyManageDialog } from '../dialogs/multi-key-manage-dialog'
 
 afterEach(async () => {
+  onlineManager.setOnline(true)
   vi.restoreAllMocks()
   useAuthStore.getState().auth.reset()
   await i18next.changeLanguage('en')
@@ -259,4 +264,325 @@ test('a plugin channel shows each key its own balance', async () => {
   expect(within(third).getAllByRole('cell')[balanceColumn]).toHaveTextContent(
     /^-$/
   )
+})
+
+test('tests the selected key or every key and shows individual failures without losing successful results', async () => {
+  useAuthStore
+    .getState()
+    .auth.setUser({ id: 1, username: 'root', role: ROLE.SUPER_ADMIN })
+  const post = vi.spyOn(api, 'post').mockImplementation(async (url, body) => {
+    if (url === '/api/channel/multi_key/manage') {
+      return keyStatusResponse([
+        { index: 0, status: 1 },
+        { index: 1, status: 3 },
+      ])
+    }
+    const request = body as { key_index?: number }
+    const results = [
+      {
+        key_index: 0,
+        test_success: true,
+        latency_ms: 42,
+        old_status: 3,
+        new_status: 1,
+        action: 'auto_enabled',
+      },
+    ]
+    if (request.key_index === undefined) {
+      results.push({
+        key_index: 1,
+        test_success: false,
+        latency_ms: 20,
+        old_status: 3,
+        new_status: 3,
+        action: 'unchanged',
+      })
+    }
+    return { data: { success: true, data: { results } } }
+  })
+  const queryClient = new QueryClient()
+  const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+  const user = userEvent.setup()
+  render(
+    <QueryClientProvider client={queryClient}>
+      <ChannelsProvider>
+        <OpenDialog
+          channel={channelSchema.parse({
+            ...multiKeyChannel,
+            type: 1,
+            models: 'gpt-4o-mini',
+          })}
+        />
+      </ChannelsProvider>
+    </QueryClientProvider>
+  )
+  const first = await screen.findByRole('row', { name: /^#1\s/ })
+  await user.click(within(first).getByRole('button', { name: 'Test' }))
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith(
+      '/api/channel/7/keys/test',
+      expect.objectContaining({ key_index: 0, stream: false }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    )
+  )
+  expect(await screen.findByText('42 ms')).toBeVisible()
+  expect(invalidate).toHaveBeenCalledWith({
+    queryKey: channelsQueryKeys.lists(),
+  })
+  await user.click(screen.getByRole('button', { name: 'Test All Keys' }))
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith(
+      '/api/channel/7/keys/test',
+      expect.not.objectContaining({ key_index: expect.anything() }),
+      expect.anything()
+    )
+  )
+  expect(
+    await within(screen.getByRole('row', { name: /^#2\s/ })).findByText(
+      'Failed'
+    )
+  ).toBeVisible()
+  expect(screen.getByText('42 ms')).toBeVisible()
+})
+
+test('cancels an in-progress key test and enables testing again without showing a failed probe', async () => {
+  useAuthStore
+    .getState()
+    .auth.setUser({ id: 1, username: 'root', role: ROLE.SUPER_ADMIN })
+  let probeSignal: AbortSignal | undefined
+  vi.spyOn(api, 'post').mockImplementation(async (url, _body, config) => {
+    if (url === '/api/channel/multi_key/manage') {
+      return keyStatusResponse([{ index: 0, status: 1 }])
+    }
+    probeSignal = config?.signal as AbortSignal
+    return new Promise((_resolve, reject) =>
+      probeSignal?.addEventListener(
+        'abort',
+        () => reject(new DOMException('Aborted', 'AbortError')),
+        { once: true }
+      )
+    )
+  })
+  const user = userEvent.setup()
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ChannelsProvider>
+        <OpenDialog
+          channel={channelSchema.parse({ ...multiKeyChannel, type: 1 })}
+        />
+      </ChannelsProvider>
+    </QueryClientProvider>
+  )
+  await screen.findByRole('row', { name: /^#1\s/ })
+  await user.click(screen.getByRole('button', { name: 'Test All Keys' }))
+  expect(screen.getByRole('button', { name: 'Test' })).toBeDisabled()
+  await user.click(screen.getByRole('button', { name: 'Cancel Test' }))
+  await waitFor(() => expect(probeSignal?.aborted).toBe(true))
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Test All Keys' })).toBeEnabled()
+  )
+  expect(screen.queryByText('Failed')).not.toBeInTheDocument()
+})
+
+test('sends the chosen model, protocol and stream option and disables stream for embeddings', async () => {
+  useAuthStore
+    .getState()
+    .auth.setUser({ id: 1, username: 'root', role: ROLE.SUPER_ADMIN })
+  const post = vi.spyOn(api, 'post').mockImplementation(async (url) => {
+    if (url === '/api/channel/multi_key/manage') {
+      return keyStatusResponse([{ index: 0, status: 1 }])
+    }
+    return { data: { success: true, data: { results: [] } } }
+  })
+  const user = userEvent.setup()
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ChannelsProvider>
+        <OpenDialog
+          channel={channelSchema.parse({
+            ...multiKeyChannel,
+            type: 1,
+            models: 'gpt-4o-mini',
+          })}
+        />
+      </ChannelsProvider>
+    </QueryClientProvider>
+  )
+  await screen.findByRole('row', { name: /^#1\s/ })
+  await user.click(screen.getByRole('combobox', { name: 'Test Model' }))
+  await user.click(await screen.findByRole('option', { name: 'gpt-4o-mini' }))
+  await user.click(screen.getByRole('combobox', { name: 'Endpoint Type' }))
+  await user.click(
+    await screen.findByRole('option', {
+      name: 'OpenAI Responses (/v1/responses)',
+    })
+  )
+  await user.click(screen.getByRole('switch', { name: 'Stream Mode' }))
+  await user.click(screen.getByRole('button', { name: 'Test All Keys' }))
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith(
+      '/api/channel/7/keys/test',
+      { model: 'gpt-4o-mini', endpoint_type: 'openai-response', stream: true },
+      expect.anything()
+    )
+  )
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Test All Keys' })).toBeEnabled()
+  )
+  await user.click(screen.getByRole('combobox', { name: 'Endpoint Type' }))
+  await user.click(
+    await screen.findByRole('option', { name: 'Embeddings (/v1/embeddings)' })
+  )
+  expect(screen.getByRole('switch', { name: 'Stream Mode' })).toHaveAttribute(
+    'aria-disabled',
+    'true'
+  )
+  expect(screen.getByRole('switch', { name: 'Stream Mode' })).not.toBeChecked()
+})
+
+test('a reader without channel operation permission cannot start a key test', async () => {
+  useAuthStore
+    .getState()
+    .auth.setUser({ id: 2, username: 'reader', role: ROLE.ADMIN })
+  vi.spyOn(api, 'post').mockResolvedValue(
+    keyStatusResponse([{ index: 0, status: 1 }])
+  )
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ChannelsProvider>
+        <OpenDialog
+          channel={channelSchema.parse({ ...multiKeyChannel, type: 1 })}
+        />
+      </ChannelsProvider>
+    </QueryClientProvider>
+  )
+  const row = await screen.findByRole('row', { name: /^#1\s/ })
+  expect(within(row).getByRole('button', { name: 'Test' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Test All Keys' })).toBeDisabled()
+})
+
+test('clears old probe results when deleting a key reindexes the remaining credentials', async () => {
+  useAuthStore
+    .getState()
+    .auth.setUser({ id: 1, username: 'root', role: ROLE.SUPER_ADMIN })
+  let deleted = false
+  vi.spyOn(api, 'post').mockImplementation(async (url, body) => {
+    if (url === '/api/channel/7/keys/test') {
+      return {
+        data: {
+          success: true,
+          data: {
+            results: [
+              {
+                key_index: 0,
+                test_success: true,
+                latency_ms: 42,
+                old_status: 1,
+                new_status: 1,
+                action: 'unchanged',
+              },
+            ],
+          },
+        },
+      }
+    }
+    const request = body as { action: string }
+    if (request.action === 'delete_key') {
+      deleted = true
+      return { data: { success: true } }
+    }
+    return keyStatusResponse(
+      deleted
+        ? [{ index: 0, status: 1 }]
+        : [
+            { index: 0, status: 1 },
+            { index: 1, status: 1 },
+          ]
+    )
+  })
+  const user = userEvent.setup()
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ChannelsProvider>
+        <OpenDialog
+          channel={channelSchema.parse({ ...multiKeyChannel, type: 1 })}
+        />
+      </ChannelsProvider>
+    </QueryClientProvider>
+  )
+  const first = await screen.findByRole('row', { name: /^#1\s/ })
+  await user.click(within(first).getByRole('button', { name: 'Test' }))
+  expect(await screen.findByText('42 ms')).toBeVisible()
+  const refreshed = await screen.findByRole('row', { name: /^#1\s/ })
+  await user.click(within(refreshed).getByRole('button', { name: 'Delete' }))
+  await user.click(await screen.findByRole('button', { name: 'Continue' }))
+  await waitFor(() =>
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  )
+  expect(await screen.findByRole('row', { name: /^#1\s/ })).toBeVisible()
+  expect(screen.queryByText('42 ms')).not.toBeInTheDocument()
+})
+
+test('canceling an offline queued probe prevents it from running after reconnecting', async () => {
+  useAuthStore
+    .getState()
+    .auth.setUser({ id: 1, username: 'root', role: ROLE.SUPER_ADMIN })
+  const post = vi.spyOn(api, 'post').mockImplementation(async (url) => {
+    if (url === '/api/channel/multi_key/manage') {
+      return keyStatusResponse([{ index: 0, status: 1 }])
+    }
+    return { data: { success: true, data: { results: [] } } }
+  })
+  const user = userEvent.setup()
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ChannelsProvider>
+        <OpenDialog
+          channel={channelSchema.parse({ ...multiKeyChannel, type: 1 })}
+        />
+      </ChannelsProvider>
+    </QueryClientProvider>
+  )
+  await screen.findByRole('row', { name: /^#1\s/ })
+  act(() => onlineManager.setOnline(false))
+  await user.click(screen.getByRole('button', { name: 'Test All Keys' }))
+  await user.click(screen.getByRole('button', { name: 'Cancel Test' }))
+  act(() => onlineManager.setOnline(true))
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Test All Keys' })).toBeEnabled()
+  )
+  expect(
+    post.mock.calls.filter(([url]) => url === '/api/channel/7/keys/test')
+  ).toHaveLength(0)
+})
+
+test('an empty status filter does not prevent testing keys elsewhere in the channel', async () => {
+  useAuthStore
+    .getState()
+    .auth.setUser({ id: 1, username: 'root', role: ROLE.SUPER_ADMIN })
+  vi.spyOn(api, 'post').mockImplementation(async (_url, body) => {
+    if ((body as { status?: number }).status !== 2) {
+      return keyStatusResponse([{ index: 0, status: 1 }])
+    }
+    const response = keyStatusResponse([])
+    response.data.data.enabled_count = 1
+    return response
+  })
+  const user = userEvent.setup()
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ChannelsProvider>
+        <OpenDialog
+          channel={channelSchema.parse({ ...multiKeyChannel, type: 1 })}
+        />
+      </ChannelsProvider>
+    </QueryClientProvider>
+  )
+  await screen.findByRole('row', { name: /^#1\s/ })
+  await user.click(screen.getByText('All Status'))
+  await user.click(
+    await screen.findByRole('option', { name: 'Manual Disabled' })
+  )
+  expect(await screen.findByText('No keys found')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Test All Keys' })).toBeEnabled()
 })

@@ -40,6 +40,8 @@ import type {
   ChannelBalanceResponse,
   ChannelOpsResponse,
   ChannelTestResponse,
+  ChannelKeyTestParams,
+  ChannelKeyTestResult,
   CopyChannelParams,
   CopyChannelResponse,
   FetchModelsResponse,
@@ -350,6 +352,18 @@ export async function testChannel(
     channelActionConfig({ params })
   )
   return res.data
+}
+
+export async function testChannelKeys(
+  id: number,
+  params: ChannelKeyTestParams,
+  signal: AbortSignal
+): Promise<ChannelKeyTestResult[]> {
+  const response = await api.post<{
+    success: boolean
+    data: { results: ChannelKeyTestResult[] }
+  }>(`/api/channel/${id}/keys/test`, params, channelActionConfig({ signal }))
+  return requireServerSuccess(response.data).data.results
 }
 
 /**

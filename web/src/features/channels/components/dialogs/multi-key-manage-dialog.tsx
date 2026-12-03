@@ -27,6 +27,8 @@ import { StaticDataTable } from '@/components/data-table'
 import { Dialog } from '@/components/dialog'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
+import { Combobox } from '@/components/ui/combobox'
+import { Label } from '@/components/ui/label'
 import {
   Select,
   SelectContent,
@@ -36,12 +38,14 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Separator } from '@/components/ui/separator'
+import { Switch } from '@/components/ui/switch'
 import { toIntlLocale } from '@/i18n/languages'
 import {
   ADMIN_PERMISSION_ACTIONS,
   ADMIN_PERMISSION_RESOURCES,
   hasPermission,
 } from '@/lib/admin-permissions'
+import { formatNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import {
   getServerMessage,
@@ -63,6 +67,8 @@ import {
   CHANNEL_TYPE_TASK_PLUGIN,
   MULTI_KEY_FILTER_OPTIONS,
 } from '../../constants'
+import { useMultiKeyTests } from '../../hooks/use-multi-key-tests'
+import { useTaskPluginOption } from '../../hooks/use-task-plugin-option'
 import {
   channelsQueryKeys,
   formatTimestamp,
@@ -71,6 +77,8 @@ import {
   isDestructiveAction,
 } from '../../lib'
 import { formatChannelBalanceSummary } from '../../lib/channel-balance'
+import { endpointTypeOptions } from '../../lib/channel-test-options'
+import { parseChannelSettings } from '../../lib/channel-utils'
 import type { KeyStatus, MultiKeyConfirmAction } from '../../types'
 import { ChannelBalanceDetails } from '../channel-balance-details'
 import { useChannels } from '../channels-provider'
@@ -101,6 +109,16 @@ export function MultiKeyManageDialog({
     ADMIN_PERMISSION_RESOURCES.CHANNEL,
     ADMIN_PERMISSION_ACTIONS.SENSITIVE_WRITE
   )
+  const canOperate = hasPermission(
+    currentUser,
+    ADMIN_PERMISSION_RESOURCES.CHANNEL,
+    ADMIN_PERMISSION_ACTIONS.OPERATE
+  )
+  const plugin = useTaskPluginOption(
+    currentRow?.type === CHANNEL_TYPE_TASK_PLUGIN
+      ? parseChannelSettings(currentRow.setting)?.task_plugin_key
+      : undefined
+  )
 
   // Data state
   const [isLoading, setIsLoading] = useState(false)
@@ -122,6 +140,7 @@ export function MultiKeyManageDialog({
   // asked for it. Focus then comes back into this dialog rather than to
   // whatever opened the dialog, so the next Escape closes only this dialog.
   const confirmOpenerRef = useRef<HTMLElement | null>(null)
+  const refreshButtonRef = useRef<HTMLButtonElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
 
   const openConfirm = (action: MultiKeyConfirmAction) => {
@@ -134,7 +153,7 @@ export function MultiKeyManageDialog({
     const opener = confirmOpenerRef.current
     return opener && bodyRef.current?.contains(opener)
       ? opener
-      : bodyRef.current
+      : (refreshButtonRef.current ?? bodyRef.current)
   }
 
   // Reset and load data when dialog opens
@@ -226,6 +245,9 @@ export function MultiKeyManageDialog({
       }
 
       if (response?.success) {
+        if (type === 'delete' || type === 'delete-disabled') {
+          keyTests.clearResults()
+        }
         toast.success(getServerMessage(response) || t('Operation successful'))
         queryClient.invalidateQueries({ queryKey: channelsQueryKeys.lists() })
         // A plugin channel's edit drawer lists the same lines beside this dialog.
@@ -237,9 +259,9 @@ export function MultiKeyManageDialog({
         const isBulkAction = type.includes('all') || type === 'delete-disabled'
         if (isBulkAction) {
           setCurrentPage(1)
-          loadKeyStatus(1, pageSize)
+          await loadKeyStatus(1, pageSize)
         } else {
-          loadKeyStatus(currentPage, pageSize)
+          await loadKeyStatus(currentPage, pageSize)
         }
       } else {
         handleServerError(response, t('Operation failed'))
@@ -263,6 +285,16 @@ export function MultiKeyManageDialog({
       />
     )
   }
+
+  const keyTests = useMultiKeyTests(currentRow, open, () => loadKeyStatus())
+  const endpointOptions = endpointTypeOptions
+    .filter(
+      (option) =>
+        !plugin?.relayPaths ||
+        !option.path ||
+        plugin.relayPaths.includes(option.path)
+    )
+    .map((option) => ({ value: option.value, label: t(option.label) }))
 
   const formatKeyTimestamp = (timestamp?: number) => {
     if (!timestamp) return '-'
@@ -311,6 +343,7 @@ export function MultiKeyManageDialog({
       >
         <div
           ref={bodyRef}
+          tabIndex={-1}
           className='flex min-h-0 flex-1 flex-col space-y-4 overflow-hidden'
         >
           {/* Statistics */}
@@ -333,6 +366,71 @@ export function MultiKeyManageDialog({
           </div>
 
           <Separator className='shrink-0' />
+
+          <div className='grid shrink-0 gap-3 sm:grid-cols-3'>
+            <div className='space-y-1'>
+              <Label htmlFor='key-test-model'>{t('Test Model')}</Label>
+              <Combobox
+                id='key-test-model'
+                options={[
+                  { value: '', label: t('Auto detect (default)') },
+                  ...(currentRow.models || '')
+                    .split(',')
+                    .filter(Boolean)
+                    .map((value) => ({ value, label: value })),
+                ]}
+                value={keyTests.model}
+                onValueChange={(value) => keyTests.setModel(value || '')}
+                disabled={keyTests.isTesting}
+              />
+            </div>
+            <div className='space-y-1'>
+              <Label htmlFor='key-test-endpoint'>{t('Endpoint Type')}</Label>
+              <Combobox
+                id='key-test-endpoint'
+                options={endpointOptions}
+                value={keyTests.endpoint}
+                onValueChange={keyTests.setEndpoint}
+                disabled={keyTests.isTesting}
+              />
+            </div>
+            <div className='flex items-center gap-2'>
+              <Switch
+                id='key-test-stream'
+                checked={keyTests.stream}
+                onCheckedChange={keyTests.setStream}
+                disabled={keyTests.isTesting || keyTests.streamDisabled}
+              />
+              <Label htmlFor='key-test-stream'>{t('Stream Mode')}</Label>
+            </div>
+          </div>
+          <p className='text-muted-foreground shrink-0 text-xs'>
+            {t(
+              'Key tests follow automatic enable and disable settings. Manually disabled keys and channels keep their status.'
+            )}
+          </p>
+          <div className='flex shrink-0 items-center gap-2'>
+            <Button
+              size='sm'
+              onClick={() => keyTests.test()}
+              disabled={
+                !canOperate ||
+                keyTests.isTesting ||
+                isPerformingAction ||
+                enabledCount + manualDisabledCount + autoDisabledCount === 0
+              }
+            >
+              {keyTests.isTesting && (
+                <Loader2 className='h-4 w-4 animate-spin' aria-hidden />
+              )}
+              {t('Test All Keys')}
+            </Button>
+            {keyTests.isTesting && (
+              <Button variant='outline' size='sm' onClick={keyTests.cancel}>
+                {t('Cancel Test')}
+              </Button>
+            )}
+          </div>
 
           {/* Toolbar */}
           <div className='flex shrink-0 items-center justify-between'>
@@ -360,10 +458,12 @@ export function MultiKeyManageDialog({
 
             <div className='flex items-center gap-2'>
               <Button
+                ref={refreshButtonRef}
                 variant='outline'
                 size='sm'
                 onClick={() => loadKeyStatus()}
                 disabled={isLoading}
+                aria-label={t('Refresh')}
               >
                 <RefreshCw className='h-4 w-4' />
               </Button>
@@ -373,6 +473,7 @@ export function MultiKeyManageDialog({
                   variant='default'
                   size='sm'
                   onClick={() => openConfirm({ type: 'enable-all' })}
+                  disabled={keyTests.isTesting}
                 >
                   <Power className='mr-2 h-4 w-4' />
                   {t('Enable All')}
@@ -384,6 +485,7 @@ export function MultiKeyManageDialog({
                   variant='destructive'
                   size='sm'
                   onClick={() => openConfirm({ type: 'disable-all' })}
+                  disabled={keyTests.isTesting}
                 >
                   <PowerOff className='mr-2 h-4 w-4' />
                   {t('Disable All')}
@@ -398,7 +500,7 @@ export function MultiKeyManageDialog({
                     if (!canEditSensitive) return
                     openConfirm({ type: 'delete-disabled' })
                   }}
-                  disabled={!canEditSensitive}
+                  disabled={!canEditSensitive || keyTests.isTesting}
                   title={
                     canEditSensitive
                       ? undefined
@@ -496,6 +598,56 @@ export function MultiKeyManageDialog({
                     cell: (key) => formatKeyTimestamp(key.disabled_time),
                   },
                   {
+                    id: 'test-result',
+                    header: t('Test Result'),
+                    className: 'min-w-40',
+                    cell: (key) => {
+                      const result = keyTests.results[key.index]
+                      if (!result) return '-'
+                      return (
+                        <div
+                          className='space-y-1 whitespace-normal'
+                          role='status'
+                        >
+                          <StatusBadge
+                            label={
+                              result.test_success ? t('Success') : t('Failed')
+                            }
+                            variant={result.test_success ? 'success' : 'danger'}
+                            copyable={false}
+                          />
+                          <div>
+                            {t('{{time}} ms', {
+                              time: formatNumber(result.latency_ms, locale),
+                            })}
+                          </div>
+                          {result.message && (
+                            <div className='text-muted-foreground max-w-xs text-xs break-words'>
+                              {result.message}
+                            </div>
+                          )}
+                          {result.action === 'auto_enabled' && (
+                            <div className='text-xs'>
+                              {t('Automatically enabled')}
+                            </div>
+                          )}
+                          {result.action === 'auto_disabled' && (
+                            <div className='text-xs'>
+                              {t('Automatically disabled')}
+                            </div>
+                          )}
+                          {result.action === 'stale' && (
+                            <div className='text-xs'>
+                              {t(
+                                'Key changed during testing. Result not applied.'
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )
+                    },
+                  },
+                  {
                     id: 'actions',
                     header: t('Actions'),
                     className: 'text-right',
@@ -504,6 +656,12 @@ export function MultiKeyManageDialog({
                         keyIndex={key.index}
                         status={key.status}
                         canDelete={canEditSensitive}
+                        disabled={
+                          !canOperate ||
+                          keyTests.isTesting ||
+                          isPerformingAction
+                        }
+                        onTest={keyTests.test}
                         onAction={openConfirm}
                       />
                     ),

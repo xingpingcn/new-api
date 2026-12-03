@@ -7818,6 +7818,16 @@
     "Zhipu V4": "Zhipu V 4",
     "Zoom": "ズーム",
     "Plugin routes": "プラグインルート",
-    "{{on}} of {{total}} on": "{{total}} 件中 {{on}} 件オン"
+    "{{on}} of {{total}} on": "{{total}} 件中 {{on}} 件オン",
+    "Test All Keys": "すべてのキーをテスト",
+    "Cancel Test": "テストをキャンセル",
+    "Test Result": "テスト結果",
+    "{{time}} ms": "{{time}} ms",
+    "Automatically enabled": "自動的に有効化",
+    "Automatically disabled": "自動的に無効化",
+    "Key changed during testing. Result not applied.": "テスト中にキーが変更されたため、結果は適用されません。",
+    "Channel credentials changed during testing. Please retry": "テスト中に認証情報が変更されました。再試行してください",
+    "Key tests follow automatic enable and disable settings. Manually disabled keys and channels keep their status.": "テストは自動有効化・無効化の設定に従います。手動で無効にしたキーとチャネルの状態は維持されます。",
+    "Tested {{tested}} keys on channel (ID: {{id}})": "チャネルの {{tested}} 個のキーをテスト（ID: {{id}}）"
   }
 }

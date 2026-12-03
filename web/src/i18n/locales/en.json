@@ -7818,6 +7818,16 @@
     "Zhipu V4": "Zhipu V4",
     "Zoom": "Zoom",
     "Plugin routes": "Plugin routes",
-    "{{on}} of {{total}} on": "{{on}} of {{total}} on"
+    "{{on}} of {{total}} on": "{{on}} of {{total}} on",
+    "Test All Keys": "Test All Keys",
+    "Cancel Test": "Cancel Test",
+    "Test Result": "Test Result",
+    "{{time}} ms": "{{time}} ms",
+    "Automatically enabled": "Automatically enabled",
+    "Automatically disabled": "Automatically disabled",
+    "Key changed during testing. Result not applied.": "Key changed during testing. Result not applied.",
+    "Channel credentials changed during testing. Please retry": "Channel credentials changed during testing. Please retry",
+    "Key tests follow automatic enable and disable settings. Manually disabled keys and channels keep their status.": "Key tests follow automatic enable and disable settings. Manually disabled keys and channels keep their status.",
+    "Tested {{tested}} keys on channel (ID: {{id}})": "Tested {{tested}} keys on channel (ID: {{id}})"
   }
 }

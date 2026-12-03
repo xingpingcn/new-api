@@ -533,6 +533,7 @@ const AUDIT_TEMPLATES: Record<string, string> = {
     'Copied channel (source ID: {{sourceId}}) to {{name}} (new ID: {{id}})',
   'channel.multi_key_manage':
     'Multi-key management {{action}} on channel (ID: {{id}})',
+  'channel.keys_test': 'Tested {{tested}} keys on channel (ID: {{id}})',
   'channel.upstream_apply':
     'Applied upstream model changes to channel (ID: {{id}})',
   'channel.upstream_apply_all':

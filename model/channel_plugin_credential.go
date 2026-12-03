@@ -287,7 +287,13 @@ func UpdateScheduledChannelLocked(ctx context.Context, channelID int, update fun
 			return nil
 		}
 		written = true
-		return tx.Model(&Channel{}).Where("id = ?", channelID).Updates(updates).Error
+		if err := tx.Model(&Channel{}).Where("id = ?", channelID).Updates(updates).Error; err != nil {
+			return err
+		}
+		if statusChanged {
+			return tx.Model(&Ability{}).Where("channel_id = ?", channelID).Update("enabled", channel.Status == common.ChannelStatusEnabled).Error
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -338,11 +344,6 @@ func UpdateScheduledChannelLocked(ctx context.Context, channelID int, update fun
 				}
 			}
 			channelSyncLock.Unlock()
-		}
-	}
-	if statusChanged {
-		if err := UpdateAbilityStatus(channelID, channel.Status == common.ChannelStatusEnabled); err != nil {
-			return nil, err
 		}
 	}
 	return &channel, nil

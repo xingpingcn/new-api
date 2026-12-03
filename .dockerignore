@@ -10,3 +10,20 @@ docs
 /web/node_modules
 /web/dist
 !THIRD-PARTY-LICENSES.md
+
+# Never send runtime state or local credentials to an image builder.
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/*.db
+**/*.db-*
+/data
+/logs
+/backups
+/.build-cache
+/docker-compose*.yml
+/compose*.yml
+**/node_modules

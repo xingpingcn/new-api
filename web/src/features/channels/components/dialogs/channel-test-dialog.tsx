@@ -90,6 +90,10 @@ import {
   handleTestChannel,
   parseChannelSettings,
 } from '../../lib'
+import {
+  endpointTypeOptions,
+  STREAM_INCOMPATIBLE_ENDPOINTS,
+} from '../../lib/channel-test-options'
 import type {
   Channel,
   GetChannelsResponse,
@@ -174,63 +178,6 @@ function getLatestChannelTestCachePatch(
 
   return latest?.patch
 }
-
-// `path` is the client path an endpoint is tested on; a plugin channel offers
-// only the endpoints its plugin's routes serve.
-const endpointTypeOptions: Array<{
-  value: string
-  label: string
-  path?: string
-}> = [
-  { value: 'auto', label: 'Auto detect (default)' },
-  {
-    value: 'openai',
-    label: 'OpenAI (/v1/chat/completions)',
-    path: '/v1/chat/completions',
-  },
-  {
-    value: 'openai-response',
-    label: 'OpenAI Responses (/v1/responses)',
-    path: '/v1/responses',
-  },
-  {
-    value: 'openai-response-compact',
-    label: 'OpenAI Response Compaction (/v1/responses/compact)',
-    path: '/v1/responses/compact',
-  },
-  {
-    value: 'anthropic',
-    label: 'Anthropic (/v1/messages)',
-    path: '/v1/messages',
-  },
-  {
-    value: 'gemini',
-    label: 'Gemini (/v1beta/models/{model}:generateContent)',
-    path: '/v1beta/models/{model}:generateContent',
-  },
-  {
-    value: 'jina-rerank',
-    label: 'Jina Rerank (/v1/rerank)',
-    path: '/v1/rerank',
-  },
-  {
-    value: 'image-generation',
-    label: 'Image Generation (/v1/images/generations)',
-    path: '/v1/images/generations',
-  },
-  {
-    value: 'embeddings',
-    label: 'Embeddings (/v1/embeddings)',
-    path: '/v1/embeddings',
-  },
-]
-
-const STREAM_INCOMPATIBLE_ENDPOINTS = new Set([
-  'embeddings',
-  'image-generation',
-  'jina-rerank',
-  'openai-response-compact',
-])
 
 const MODEL_PRICE_ERROR_CODE = 'model_price_error'
 const FAILURE_SUMMARY_MAX_LENGTH = 96
