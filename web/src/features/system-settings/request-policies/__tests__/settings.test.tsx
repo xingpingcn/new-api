@@ -182,6 +182,34 @@ beforeEach(() => {
   vi.spyOn(api, 'put').mockResolvedValue({ data: { success: true } })
 })
 
+it('saves the global test fallback and explains that native detection remains', async () => {
+  await renderPolicies('/system-settings/request-policies/health')
+  const user = userEvent.setup()
+  const select = await screen.findByRole('combobox', {
+    name: 'Default test protocol',
+  })
+  expect(select).toHaveTextContent('NewAPI default')
+  await user.click(select)
+  await user.click(
+    await screen.findByRole('option', {
+      name: 'OpenAI Responses (/v1/responses)',
+    })
+  )
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await waitFor(() =>
+    expect(api.patch).toHaveBeenCalledWith('/api/option/request_policy', {
+      options: {
+        'monitor_setting.channel_test_endpoint_type': 'openai-response',
+      },
+    })
+  )
+  expect(
+    screen.getByText(
+      'NewAPI default preserves automatic protocol detection. A global protocol replaces only the Chat fallback; channel overrides take priority.'
+    )
+  ).toBeVisible()
+})
+
 afterEach(() => {
   cleanup()
   queryClient.clear()

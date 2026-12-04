@@ -2,6 +2,7 @@ package dto
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"slices"
@@ -114,6 +115,8 @@ const (
 )
 
 type ChannelOtherSettings struct {
+	// Empty inherits the global test fallback; auto keeps NewAPI's detection.
+	TestEndpointType                      string                `json:"test_endpoint_type,omitempty"`
 	AzureResponsesVersion                 string                `json:"azure_responses_version,omitempty"`
 	VertexKeyType                         VertexKeyType         `json:"vertex_key_type,omitempty"`    // "json" or "api_key"
 	VertexProjectID                       string                `json:"vertex_project_id,omitempty"`  // 仅当 vertex_key_type=api_key 时使用；JSON 模式下从 service account 解析
@@ -151,6 +154,31 @@ type ChannelOtherSettings struct {
 	// off, keyed by route (see pluginkit.RelayRouteKey). Only entries that
 	// differ from the route's default are kept.
 	PluginRoutes map[string]bool `json:"plugin_routes,omitempty"`
+}
+
+const (
+	ChannelTestEndpointAuto    = "auto"
+	ChannelTestEndpointInherit = "inherit"
+)
+
+// IsValidChannelTestEndpoint accepts only protocols the channel tester can build.
+// Empty and auto retain the caller's default behavior; inherit is request-only.
+func IsValidChannelTestEndpoint(endpoint string) bool {
+	switch types.EndpointType(strings.TrimSpace(endpoint)) {
+	case "", ChannelTestEndpointAuto, types.EndpointTypeOpenAI, types.EndpointTypeOpenAIResponse,
+		types.EndpointTypeOpenAIResponseCompact, types.EndpointTypeAnthropic, types.EndpointTypeGemini,
+		types.EndpointTypeJinaRerank, types.EndpointTypeImageGeneration, types.EndpointTypeEmbeddings:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *ChannelOtherSettings) ValidateTestEndpointType() error {
+	if s != nil && !IsValidChannelTestEndpoint(s.TestEndpointType) {
+		return errors.New("Invalid channel test endpoint")
+	}
+	return nil
 }
 
 func (s *ChannelOtherSettings) IsOpenRouterEnterprise() bool {

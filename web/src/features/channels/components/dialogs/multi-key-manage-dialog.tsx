@@ -77,7 +77,7 @@ import {
   isDestructiveAction,
 } from '../../lib'
 import { formatChannelBalanceSummary } from '../../lib/channel-balance'
-import { endpointTypeOptions } from '../../lib/channel-test-options'
+import { manualTestEndpointOptions } from '../../lib/channel-test-options'
 import { parseChannelSettings } from '../../lib/channel-utils'
 import type { KeyStatus, MultiKeyConfirmAction } from '../../types'
 import { ChannelBalanceDetails } from '../channel-balance-details'
@@ -287,7 +287,7 @@ export function MultiKeyManageDialog({
   }
 
   const keyTests = useMultiKeyTests(currentRow, open, () => loadKeyStatus())
-  const endpointOptions = endpointTypeOptions
+  const endpointOptions = manualTestEndpointOptions
     .filter(
       (option) =>
         !plugin?.relayPaths ||
@@ -404,6 +404,11 @@ export function MultiKeyManageDialog({
               <Label htmlFor='key-test-stream'>{t('Stream Mode')}</Label>
             </div>
           </div>
+          <p className='text-muted-foreground shrink-0 text-xs'>
+            {t(
+              'Follow the detection configuration, choose NewAPI default, or override the protocol for this test only. Protocols without streaming support use non-streaming requests.'
+            )}
+          </p>
           <p className='text-muted-foreground shrink-0 text-xs'>
             {t(
               'Key tests follow automatic enable and disable settings. Manually disabled keys and channels keep their status.'

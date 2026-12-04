@@ -46,7 +46,7 @@ export function useMultiKeyTests(
   const view = useRef({ channelId: channel?.id, open, refresh })
   const [activeRun, setActiveRun] = useState<AbortController | null>(null)
   const [model, setModel] = useState('')
-  const [endpoint, setEndpoint] = useState('auto')
+  const [endpoint, setEndpoint] = useState('inherit')
   const [stream, setStream] = useState(false)
   const [results, setResults] = useState<Record<number, ChannelKeyTestResult>>(
     {}
@@ -107,7 +107,7 @@ export function useMultiKeyTests(
     setResults({})
     setActiveRun(null)
     setModel('')
-    setEndpoint('auto')
+    setEndpoint('inherit')
     setStream(false)
     return () => {
       controller.current?.abort()

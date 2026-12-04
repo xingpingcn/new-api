@@ -212,6 +212,52 @@ afterEach(() => {
   })
 })
 
+test.each([
+  ['Follow global default', undefined],
+  ['NewAPI default', 'auto'],
+  ['Anthropic (/v1/messages)', 'anthropic'],
+])(
+  'saving %s preserves other settings and restores the protocol on reopen',
+  async (label, endpoint) => {
+    editingChannel.settings =
+      '{"custom_option":true,"test_endpoint_type":"openai-response"}'
+    const put = vi.spyOn(api, 'put').mockImplementation(async (_url, data) => {
+      editingChannel = {
+        ...editingChannel,
+        settings: (data as { settings: string }).settings,
+      }
+      return { data: { success: true } }
+    })
+    const user = userEvent.setup()
+    const view = render(<ConfigurationHarness currentRow={editingChannel} />)
+    await screen.findByDisplayValue('Existing channel')
+    await user.click(screen.getByRole('tab', { name: /Routing & Mapping/ }))
+    const select = screen.getByRole('combobox', {
+      name: 'Channel test protocol',
+    })
+    expect(select).toHaveTextContent('OpenAI Responses (/v1/responses)')
+    await user.click(select)
+    await user.click(await screen.findByRole('option', { name: label }))
+    await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+    await waitFor(() => expect(put).toHaveBeenCalled())
+    const saved = JSON.parse(
+      (put.mock.calls[0][1] as { settings: string }).settings
+    )
+    expect(saved.custom_option).toBe(true)
+    expect(saved.test_endpoint_type).toBe(endpoint)
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    )
+    view.rerender(<ConfigurationHarness currentRow={editingChannel} />)
+    await user.click(screen.getByRole('button', { name: 'Open channel' }))
+    await screen.findByDisplayValue('Existing channel')
+    await user.click(screen.getByRole('tab', { name: /Routing & Mapping/ }))
+    expect(
+      screen.getByRole('combobox', { name: 'Channel test protocol' })
+    ).toHaveTextContent(label)
+  }
+)
+
 // Editing opens the sheet on the left, so the sheet spans x = 0..900 and the
 // free space for the floating panel is on its right.
 function useWideScreen() {

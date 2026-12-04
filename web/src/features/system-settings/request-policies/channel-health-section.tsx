@@ -44,6 +44,10 @@ import {
 import { Separator } from '@/components/ui/separator'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import {
+  endpointTypeOptions,
+  isTestEndpointType,
+} from '@/features/channels/lib/channel-test-options'
 import { handleServerError } from '@/lib/handle-server-error'
 import { parseHttpStatusCodeRules } from '@/lib/http-status-code-rules'
 
@@ -101,6 +105,9 @@ const createChannelHealthSchema = (
             t('Channel test concurrency must be between 1 and 32')
           ),
         channel_test_mode: z.enum(channelTestModes),
+        channel_test_endpoint_type: z
+          .string()
+          .refine(isTestEndpointType, t('Invalid channel test endpoint')),
       }),
     })
     .superRefine((values, ctx) => {
@@ -139,6 +146,7 @@ type NormalizedChannelHealthValues = {
   'monitor_setting.auto_test_channel_enabled': boolean
   'monitor_setting.auto_test_channel_minutes': number
   'monitor_setting.channel_test_concurrency': number
+  'monitor_setting.channel_test_endpoint_type': string
   'monitor_setting.channel_test_mode': ChannelTestMode
 }
 
@@ -160,6 +168,8 @@ const buildFormDefaults = (
   ),
   AutomaticDisableStatusCodes: defaults.AutomaticDisableStatusCodes ?? '',
   monitor_setting: {
+    channel_test_endpoint_type:
+      defaults['monitor_setting.channel_test_endpoint_type'] || 'auto',
     auto_test_channel_enabled:
       defaults['monitor_setting.auto_test_channel_enabled'],
     auto_test_channel_minutes:
@@ -190,6 +200,8 @@ const normalizeDefaults = (
     defaults['monitor_setting.auto_test_channel_minutes'],
   'monitor_setting.channel_test_concurrency':
     defaults['monitor_setting.channel_test_concurrency'],
+  'monitor_setting.channel_test_endpoint_type':
+    defaults['monitor_setting.channel_test_endpoint_type'] || 'auto',
   'monitor_setting.channel_test_mode': normalizeChannelTestMode(
     defaults['monitor_setting.channel_test_mode']
   ),
@@ -214,6 +226,8 @@ const normalizeFormValues = (
   'monitor_setting.channel_test_concurrency':
     values.monitor_setting.channel_test_concurrency,
   'monitor_setting.channel_test_mode': values.monitor_setting.channel_test_mode,
+  'monitor_setting.channel_test_endpoint_type':
+    values.monitor_setting.channel_test_endpoint_type,
 })
 
 export function ChannelHealthSection({
@@ -323,6 +337,47 @@ export function ChannelHealthSection({
             <h4 className='text-sm font-medium'>
               {t('Channel health checks')}
             </h4>
+            <FormField
+              control={form.control}
+              name='monitor_setting.channel_test_endpoint_type'
+              render={({ field }) => {
+                const options = endpointTypeOptions.map((option) => ({
+                  value: option.value,
+                  label: t(option.label),
+                }))
+                return (
+                  <FormItem>
+                    <FormLabel>{t('Default test protocol')}</FormLabel>
+                    <Select
+                      items={options}
+                      value={field.value}
+                      onValueChange={field.onChange}
+                    >
+                      <FormControl>
+                        <SelectTrigger className='w-full'>
+                          <SelectValue />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent alignItemWithTrigger={false}>
+                        <SelectGroup>
+                          {options.map((option) => (
+                            <SelectItem key={option.value} value={option.value}>
+                              {option.label}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                    <FormDescription>
+                      {t(
+                        'NewAPI default preserves automatic protocol detection. A global protocol replaces only the Chat fallback; channel overrides take priority.'
+                      )}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )
+              }}
+            />
             <SettingsFormGrid>
               <SettingsControlGroup>
                 <FormField

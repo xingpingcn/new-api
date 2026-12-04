@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -22,6 +24,171 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func setChannelTestFallback(t *testing.T, endpoint string) {
+	t.Helper()
+	common.OptionMapRWMutex.Lock()
+	previousOptions := common.OptionMap
+	common.OptionMap = maps.Clone(previousOptions)
+	if common.OptionMap == nil {
+		common.OptionMap = make(map[string]string)
+	}
+	common.OptionMapRWMutex.Unlock()
+	t.Cleanup(func() {
+		common.OptionMapRWMutex.Lock()
+		common.OptionMap = previousOptions
+		common.OptionMapRWMutex.Unlock()
+	})
+	require.NoError(t, model.DB.AutoMigrate(&model.Option{}))
+	key := operation_setting.ChannelTestEndpointTypeOptionKey
+	previous := model.CurrentRequestPolicy().Options[key]
+	require.NoError(t, model.UpdateOption(key, endpoint))
+	t.Cleanup(func() { require.NoError(t, model.UpdateOption(key, previous)) })
+}
+
+func TestChannelConfiguredTestEndpoint(t *testing.T) {
+	for _, tc := range []struct {
+		name, global, settings, manual, wantPath string
+		automatic, multiKey                      bool
+	}{
+		{name: "unchanged defaults", global: "auto", automatic: true, wantPath: "/v1/chat/completions"},
+		{name: "global fallback", global: "openai-response", automatic: true, wantPath: "/v1/responses"},
+		{name: "channel override", global: "openai", settings: `{"test_endpoint_type":"openai-response"}`, automatic: true, wantPath: "/v1/responses"},
+		{name: "channel native default", global: "openai-response", settings: `{"test_endpoint_type":"auto"}`, automatic: true, wantPath: "/v1/chat/completions"},
+		{name: "multi-key recovery inherits", global: "openai-response", automatic: true, multiKey: true, wantPath: "/v1/responses"},
+		{name: "manual follows config", global: "openai-response", manual: "inherit", wantPath: "/v1/responses"},
+		{name: "legacy manual omission", global: "openai-response", settings: `{"test_endpoint_type":"openai-response"}`, wantPath: "/v1/chat/completions"},
+		{name: "manual explicit override", global: "openai-response", settings: `{"test_endpoint_type":"openai-response"}`, manual: "openai", wantPath: "/v1/chat/completions"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			userID := setupMultiKeyProbeTest(t)
+			setChannelTestFallback(t, tc.global)
+			type probe struct {
+				path string
+				body map[string]any
+			}
+			probes := make(chan probe, 2)
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body map[string]any
+				data, readErr := io.ReadAll(r.Body)
+				assert.NoError(t, readErr)
+				assert.NoError(t, common.Unmarshal(data, &body))
+				probes <- probe{r.URL.Path, body}
+				w.Header().Set("Content-Type", "application/json")
+				if r.URL.Path == "/v1/responses" {
+					_, _ = w.Write([]byte(`{"id":"resp_test","object":"response","status":"completed","model":"gpt-4o-mini","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"OK"}]}],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`))
+					return
+				}
+				_, _ = w.Write([]byte(`{"id":"probe","object":"chat.completion","model":"gpt-4o-mini","choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`))
+			}))
+			t.Cleanup(upstream.Close)
+			channel := &model.Channel{Name: t.Name(), Type: constant.ChannelTypeOpenAI, Key: "probe-key", Models: "gpt-4o-mini", Group: "default", Status: common.ChannelStatusEnabled, BaseURL: &upstream.URL, OtherSettings: tc.settings}
+			if tc.multiKey {
+				channel.Status = common.ChannelStatusAutoDisabled
+				channel.ChannelInfo = model.ChannelInfo{IsMultiKey: true, MultiKeySize: 1, MultiKeyMode: "polling", MultiKeyStatusList: map[int]int{0: common.ChannelStatusAutoDisabled}}
+			}
+			require.NoError(t, channel.Insert())
+			t.Cleanup(func() { require.NoError(t, channel.Delete()) })
+			if tc.automatic {
+				summary := testChannelForHealthCheck(context.Background(), channel, userID, false, 60000)
+				require.Equal(t, 1, summary.Succeeded)
+				if tc.multiKey {
+					assert.Equal(t, 1, summary.Enabled)
+				}
+			} else {
+				result := testChannel(context.Background(), channel, userID, "", tc.manual, false)
+				require.NoError(t, result.localErr)
+				require.Nil(t, result.newAPIError)
+			}
+			require.Len(t, probes, 1)
+			actual := <-probes
+			assert.Equal(t, tc.wantPath, actual.path)
+			if tc.wantPath == "/v1/responses" {
+				assert.Contains(t, actual.body, "input")
+				assert.NotContains(t, actual.body, "messages")
+			} else {
+				assert.Contains(t, actual.body, "messages")
+			}
+		})
+	}
+}
+
+func TestChannelTestGlobalFallbackPreservesNativeDetection(t *testing.T) {
+	for _, tc := range []struct {
+		name, model, settings, preference, wantEndpoint, wantPath string
+		channelType                                               int
+	}{
+		{name: "ordinary model", model: "gpt-4o-mini", wantEndpoint: "anthropic", wantPath: "/v1/messages"},
+		{name: "embedding", model: "text-embedding-3-small", wantPath: "/v1/embeddings"},
+		{name: "rerank", model: "rerank-v1", wantPath: "/v1/rerank"},
+		{name: "volcengine image", channelType: constant.ChannelTypeVolcEngine, model: "seedream", wantPath: "/v1/images/generations"},
+		{name: "codex model", model: "gpt-5-codex", wantPath: "/v1/responses"},
+		{name: "codex channel", channelType: constant.ChannelTypeCodex, model: "gpt-5", wantEndpoint: "openai-response", wantPath: "/v1/responses"},
+		{name: "mokaai", channelType: constant.ChannelTypeMokaAI, model: "model", wantPath: "/v1/embeddings"},
+		{name: "channel override beats model detection", model: "gpt-5-codex", settings: `{"test_endpoint_type":"openai"}`, wantEndpoint: "openai", wantPath: "/v1/chat/completions"},
+		{name: "explicit native default", model: "gpt-4o-mini", preference: "auto", wantPath: "/v1/chat/completions"},
+		{name: "invalid stored endpoint inherits", model: "gpt-4o-mini", settings: `{"test_endpoint_type":"invalid"}`, wantEndpoint: "anthropic", wantPath: "/v1/messages"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			preference := tc.preference
+			if preference == "" {
+				preference = "inherit"
+			}
+			channel := &model.Channel{Type: tc.channelType, OtherSettings: tc.settings}
+			endpoint, path, _ := resolveChannelTestEndpoint(channel, tc.model, preference, "anthropic")
+			assert.Equal(t, tc.wantEndpoint, endpoint)
+			assert.Equal(t, tc.wantPath, path)
+		})
+	}
+}
+
+func TestConfiguredChannelTestProtocolsReachUpstream(t *testing.T) {
+	for _, tc := range []struct {
+		endpoint, path, bodyKey string
+		channelType             int
+		stream                  bool
+	}{
+		{endpoint: "openai", path: "/v1/chat/completions", bodyKey: "messages", channelType: constant.ChannelTypeNewAPI},
+		{endpoint: "openai-response", path: "/v1/responses", bodyKey: "input", channelType: constant.ChannelTypeNewAPI},
+		{endpoint: "openai-response-compact", path: "/v1/responses/compact", bodyKey: "input", channelType: constant.ChannelTypeNewAPI, stream: true},
+		{endpoint: "anthropic", path: "/v1/messages", bodyKey: "messages", channelType: constant.ChannelTypeNewAPI},
+		{endpoint: "gemini", path: "/v1beta/models/gpt-4o-mini:generateContent", bodyKey: "contents", channelType: constant.ChannelTypeNewAPI},
+		{endpoint: "gemini", path: "/v1beta/models/gpt-4o-mini:streamGenerateContent", bodyKey: "contents", channelType: constant.ChannelTypeNewAPI, stream: true},
+		{endpoint: "embeddings", path: "/v1/embeddings", bodyKey: "input", channelType: constant.ChannelTypeOpenAI, stream: true},
+		{endpoint: "jina-rerank", path: "/v1/rerank", bodyKey: "documents", channelType: constant.ChannelTypeJina, stream: true},
+		{endpoint: "image-generation", path: "/v1/images/generations", bodyKey: "prompt", channelType: constant.ChannelTypeOpenAI, stream: true},
+	} {
+		t.Run(fmt.Sprintf("%s/stream=%t", tc.endpoint, tc.stream), func(t *testing.T) {
+			userID := setupMultiKeyProbeTest(t)
+			setChannelTestFallback(t, tc.endpoint)
+			requests := make(chan map[string]any, 1)
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, tc.path, r.URL.Path)
+				var body map[string]any
+				assert.NoError(t, common.DecodeJson(r.Body, &body))
+				requests <- body
+				// A provider rejection proves dispatch without conflating this test
+				// with provider-specific success payloads or quota settlement.
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":{"message":"probe rejected","type":"invalid_request_error"}}`))
+			}))
+			t.Cleanup(upstream.Close)
+			channel := &model.Channel{Name: t.Name(), Type: tc.channelType, Key: "probe-key", Models: "gpt-4o-mini", Group: "default", Status: common.ChannelStatusEnabled, BaseURL: &upstream.URL}
+			require.NoError(t, channel.Insert())
+			t.Cleanup(func() { require.NoError(t, channel.Delete()) })
+			result := testChannel(context.Background(), channel, userID, "", "inherit", tc.stream)
+			require.Len(t, requests, 1, "the configured protocol must reach the upstream")
+			body := <-requests
+			assert.Contains(t, body, tc.bodyKey)
+			if tc.stream && tc.endpoint != "gemini" {
+				assert.NotEqual(t, true, body["stream"])
+			}
+			require.NotNil(t, result.newAPIError)
+			assert.Equal(t, http.StatusBadRequest, result.newAPIError.StatusCode)
+		})
+	}
+}
 
 func TestGetChannelDefaultBaseURLsUsesBuiltInDefaults(t *testing.T) {
 	originalBaseURLs := constant.ChannelBaseURLs

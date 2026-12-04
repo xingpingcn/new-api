@@ -110,7 +110,8 @@ test('a plugin channel offers only the endpoints its plugin relays', async () =>
     expect(api.get).toHaveBeenCalledWith('/api/task_plugin_options')
   )
   expect(await endpointOptions()).toEqual([
-    'Auto detect (default)',
+    'Follow test configuration',
+    'NewAPI default',
     'OpenAI Responses (/v1/responses)',
     'Anthropic (/v1/messages)',
   ])
@@ -126,7 +127,47 @@ test('a built-in channel offers every endpoint', async () => {
   )
 
   const options = await endpointOptions()
-  expect(options).toHaveLength(9)
+  expect(options).toHaveLength(10)
   expect(options).toContain('OpenAI (/v1/chat/completions)')
   expect(api.get).not.toHaveBeenCalledWith('/api/task_plugin_options')
+})
+
+test('manual tests follow configuration by default and a temporary native choice does not save settings', async () => {
+  const current = channel(1)
+  current.settings = '{"test_endpoint_type":"openai-response"}'
+  const get = vi.mocked(api.get)
+  get.mockResolvedValue({ data: { success: true, time: 0.1 } })
+  const put = vi.spyOn(api, 'put')
+  const user = userEvent.setup()
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ChannelsProvider>
+        <OpenDialog channel={current} />
+      </ChannelsProvider>
+    </QueryClientProvider>
+  )
+  expect(
+    await screen.findByRole('combobox', { name: 'Endpoint Type' })
+  ).toHaveValue('Follow test configuration')
+  await user.click(screen.getByRole('button', { name: 'Test Connection' }))
+  await vi.waitFor(() =>
+    expect(get).toHaveBeenCalledWith(
+      '/api/channel/test/9',
+      expect.objectContaining({
+        params: { model: 'model-a', endpoint_type: 'inherit' },
+      })
+    )
+  )
+  await user.click(screen.getByRole('combobox', { name: 'Endpoint Type' }))
+  await user.click(
+    await screen.findByRole('option', { name: 'NewAPI default' })
+  )
+  await user.click(screen.getByRole('button', { name: 'Test Connection' }))
+  await vi.waitFor(() =>
+    expect(get).toHaveBeenCalledWith(
+      '/api/channel/test/9',
+      expect.objectContaining({ params: { model: 'model-a' } })
+    )
+  )
+  expect(put).not.toHaveBeenCalled()
 })

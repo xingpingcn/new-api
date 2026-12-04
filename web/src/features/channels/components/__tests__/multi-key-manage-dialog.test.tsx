@@ -321,7 +321,11 @@ test('tests the selected key or every key and shows individual failures without 
   await waitFor(() =>
     expect(post).toHaveBeenCalledWith(
       '/api/channel/7/keys/test',
-      expect.objectContaining({ key_index: 0, stream: false }),
+      expect.objectContaining({
+        key_index: 0,
+        stream: false,
+        endpoint_type: 'inherit',
+      }),
       expect.objectContaining({ signal: expect.any(AbortSignal) })
     )
   )

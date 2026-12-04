@@ -23,7 +23,7 @@ export const endpointTypeOptions: Array<{
   label: string
   path?: string
 }> = [
-  { value: 'auto', label: 'Auto detect (default)' },
+  { value: 'auto', label: 'NewAPI default' },
   {
     value: 'openai',
     label: 'OpenAI (/v1/chat/completions)',
@@ -65,6 +65,26 @@ export const endpointTypeOptions: Array<{
     path: '/v1/embeddings',
   },
 ]
+
+export const channelTestEndpointOptions = [
+  { value: 'inherit', label: 'Follow global default' },
+  ...endpointTypeOptions,
+]
+
+export const manualTestEndpointOptions = [
+  { value: 'inherit', label: 'Follow test configuration' },
+  ...endpointTypeOptions,
+]
+
+export function isTestEndpointType(value: string): boolean {
+  return endpointTypeOptions.some((option) => option.value === value)
+}
+
+export function normalizeChannelTestEndpoint(value: unknown): string {
+  if (typeof value !== 'string') return 'inherit'
+  const endpoint = value.trim()
+  return isTestEndpointType(endpoint) ? endpoint : 'inherit'
+}
 
 export const STREAM_INCOMPATIBLE_ENDPOINTS = new Set([
   'embeddings',

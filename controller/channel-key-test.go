@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/dto"
@@ -42,12 +41,9 @@ func TestChannelKeys(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid request parameters")
 		return
 	}
-	switch constant.EndpointType(request.EndpointType) {
-	case "", constant.EndpointTypeOpenAI, constant.EndpointTypeOpenAIResponse, constant.EndpointTypeOpenAIResponseCompact,
-		constant.EndpointTypeAnthropic, constant.EndpointTypeGemini, constant.EndpointTypeEmbeddings,
-		constant.EndpointTypeJinaRerank, constant.EndpointTypeImageGeneration:
-	default:
-		common.ApiErrorT(c, "Invalid request parameters")
+	request.EndpointType = strings.TrimSpace(request.EndpointType)
+	if request.EndpointType != dto.ChannelTestEndpointInherit && !dto.IsValidChannelTestEndpoint(request.EndpointType) {
+		common.ApiErrorT(c, "Invalid channel test endpoint")
 		return
 	}
 	channel, err := model.GetChannelById(id, true)
@@ -307,7 +303,7 @@ func testMultiKeyChannelHealth(ctx context.Context, channel *model.Channel, user
 		if fresh.GetKeyStatus(index) != status {
 			continue
 		}
-		result, err := testChannelKeyAndUpdate(ctx, fresh, index, userID, "", "", shouldUseStreamForAutomaticChannelTest(fresh), allowDisable, disableThreshold)
+		result, err := testChannelKeyAndUpdate(ctx, fresh, index, userID, "", dto.ChannelTestEndpointInherit, shouldUseStreamForAutomaticChannelTest(fresh), allowDisable, disableThreshold)
 		if err != nil {
 			if !errors.Is(err, context.Canceled) {
 				common.SysError(fmt.Sprintf("multi-key test failed: channel_id=%d key_index=%d", channel.Id, index))

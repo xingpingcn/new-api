@@ -54,27 +54,31 @@ jobs:
         run: |
           bun check -b
           bun x --no-install oxlint -c .oxlintrc.json src/features/channels/api.ts src/features/channels/types.ts src/features/channels/hooks/use-multi-key-tests.ts src/features/channels/lib/channel-test-options.ts src/features/channels/components/dialogs/multi-key-manage-dialog.tsx src/features/channels/components/dialogs/multi-key-table-row-actions.tsx src/features/channels/components/dialogs/channel-test-dialog.tsx src/features/channels/components/__tests__/multi-key-manage-dialog.test.tsx src/features/usage-logs/lib/format.ts
-          bun run test src/features/channels/components/__tests__/multi-key-manage-dialog.test.tsx src/features/channels/components/__tests__/channel-test-dialog-endpoints.test.tsx
+          bun x --no-install oxlint -c .oxlintrc.json src/features/channels/components/__tests__/channel-configuration.test.tsx src/features/channels/components/__tests__/channel-test-dialog-endpoints.test.tsx src/features/channels/components/data-table-row-actions.tsx src/features/channels/components/drawers/channel-mutate-drawer.tsx src/features/channels/lib/channel-configuration.ts src/features/channels/lib/channel-form-errors.ts src/features/channels/lib/channel-form.ts src/features/system-settings/request-policies/__tests__/settings.test.tsx src/features/system-settings/request-policies/channel-health-section.tsx src/features/system-settings/request-policies/defaults.ts src/i18n/static-keys.ts
+          bun run test src/features/channels/components/__tests__/multi-key-manage-dialog.test.tsx src/features/channels/components/__tests__/channel-test-dialog-endpoints.test.tsx src/features/channels/components/__tests__/channel-configuration.test.tsx src/features/channels/components/__tests__/row-actions-query-balance.test.tsx src/features/channels/lib/__tests__/channel-field-update.test.ts src/features/system-settings/request-policies/__tests__/settings.test.tsx
           bun run build
+      - name: Verify independent relaykit build
+        working-directory: relaykit
+        run: go build ./...
       - name: Vet, build and test gateway changes (SQLite)
         run: |
-          go vet ./controller ./model ./middleware ./router
+          go vet ./controller ./model ./middleware ./router ./setting/operation_setting
           go build ./...
-          go test ./controller ./model ./middleware ./router
+          go test ./controller ./model ./middleware ./router ./setting/operation_setting
       - name: Verify MySQL
         env:
           TEST_CHANNEL_SQL_DSN: 'root:synthetic-test-only@tcp(127.0.0.1:3306)/newapi_key_test?charset=utf8mb4&parseTime=True&loc=Local'
           TEST_MYSQL_DSN: 'root:synthetic-test-only@tcp(127.0.0.1:3306)/newapi_key_test?charset=utf8mb4&parseTime=True&loc=Local'
           TEST_TASK_DB_DIALECT: mysql
-        run: go test ./controller ./model -run '^(TestMultiKey|TestScheduledChannel)' -count=1
+        run: go test ./controller ./model -run '^(TestMultiKey|TestScheduledChannel|TestChannelConfiguredTestEndpoint|TestConfiguredChannelTestProtocols|TestRequestPolicyDatabaseMatrix|TestInferencePresetSettingsAndDatabaseRoundTrip)' -count=1
       - name: Verify PostgreSQL
         env:
           TEST_CHANNEL_SQL_DSN: 'postgres://newapi_test:synthetic-test-only@127.0.0.1:5432/newapi_key_test?sslmode=disable'
           TEST_POSTGRES_DSN: 'host=127.0.0.1 port=5432 user=newapi_test password=synthetic-test-only dbname=newapi_key_test sslmode=disable'
           TEST_TASK_DB_DIALECT: postgres
-        run: go test ./controller ./model -run '^(TestMultiKey|TestScheduledChannel)' -count=1
+        run: go test ./controller ./model -run '^(TestMultiKey|TestScheduledChannel|TestChannelConfiguredTestEndpoint|TestConfiguredChannelTestProtocols|TestRequestPolicyDatabaseMatrix|TestInferencePresetSettingsAndDatabaseRoundTrip)' -count=1
       - name: Verify concurrent recovery
-        run: go test -race ./controller ./model -run '^(TestMultiKeyHealthCheck|TestMultiKeyManualTestContract|TestMultiKeyProbeDiscardsStaleResults|TestScheduledChannel)' -count=1
+        run: go test -race ./controller ./model -run '^(TestMultiKeyHealthCheck|TestMultiKeyManualTestContract|TestMultiKeyProbeDiscardsStaleResults|TestScheduledChannel|TestChannelConfiguredTestEndpoint|TestChannelTestGlobalFallback|TestConfiguredChannelTestProtocols)' -count=1
 
   publish:
     needs: verify

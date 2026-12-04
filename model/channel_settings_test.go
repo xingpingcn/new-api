@@ -50,6 +50,21 @@ func TestChannelValidateSettingsRejectsInvalidHTTPTransport(t *testing.T) {
 	}
 }
 
+func TestChannelValidateTestEndpoint(t *testing.T) {
+	for _, endpoint := range []string{"", "auto", "openai", "openai-response", "openai-response-compact", "anthropic", "gemini", "jina-rerank", "image-generation", "embeddings", "unknown", "inherit"} {
+		t.Run(endpoint, func(t *testing.T) {
+			encoded, err := common.Marshal(dto.ChannelOtherSettings{TestEndpointType: endpoint})
+			require.NoError(t, err)
+			channel := &Channel{Type: constant.ChannelTypeOpenAI, OtherSettings: string(encoded)}
+			if endpoint == "unknown" || endpoint == "inherit" {
+				require.ErrorContains(t, channel.ValidateSettings(), "Invalid channel test endpoint")
+				return
+			}
+			require.NoError(t, channel.ValidateSettings())
+		})
+	}
+}
+
 func TestAdvancedCustomChannelRequiresModelListRouteOnlyWhenUpdateChecksEnabled(t *testing.T) {
 	inferenceRoute := dto.AdvancedCustomRoute{
 		IncomingPath: "/v1/chat/completions",
@@ -143,6 +158,15 @@ func TestInferencePresetSettingsAndDatabaseRoundTrip(t *testing.T) {
 				require.NoError(t, db.Raw("select version()").Scan(&version).Error)
 			}
 			t.Logf("%s version: %s", dialect, version)
+			for _, settings := range []string{`{"custom_option":true,"test_endpoint_type":"anthropic"}`, `{"custom_option":true,"test_endpoint_type":"auto"}`, `{"custom_option":true}`} {
+				channel := &Channel{Type: constant.ChannelTypeOpenAI, Key: "probe", Name: "test-endpoint", Status: common.ChannelStatusEnabled, OtherSettings: settings}
+				require.NoError(t, channel.ValidateSettings())
+				require.NoError(t, table.Create(channel).Error)
+				var loaded Channel
+				require.NoError(t, table.First(&loaded, channel.Id).Error)
+				assert.JSONEq(t, settings, loaded.OtherSettings)
+				assert.Equal(t, channel.GetOtherSettings().TestEndpointType, loaded.GetOtherSettings().TestEndpointType)
+			}
 			for _, channelType := range []int{constant.ChannelTypeVLLM, constant.ChannelTypeSGLang} {
 				t.Run(fmt.Sprint(channelType), func(t *testing.T) {
 					channel := &Channel{Type: channelType, Key: "EMPTY", Name: "inference", Status: common.ChannelStatusEnabled}

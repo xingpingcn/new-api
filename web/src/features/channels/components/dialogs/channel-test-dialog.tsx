@@ -91,7 +91,7 @@ import {
   parseChannelSettings,
 } from '../../lib'
 import {
-  endpointTypeOptions,
+  manualTestEndpointOptions,
   STREAM_INCOMPATIBLE_ENDPOINTS,
 } from '../../lib/channel-test-options'
 import type {
@@ -301,7 +301,7 @@ function ChannelTestDialogContent({
   const batchProgressToastIdRef = useRef<ReturnType<
     typeof toast.loading
   > | null>(null)
-  const [endpointType, setEndpointType] = useState('auto')
+  const [endpointType, setEndpointType] = useState('inherit')
   const [isStreamTest, setIsStreamTest] = useState(false)
   const [searchTerm, setSearchTerm] = useState('')
   const [testResults, setTestResults] = useState<Record<string, TestResult>>({})
@@ -332,7 +332,7 @@ function ChannelTestDialogContent({
   const relayPaths = plugin?.relayPaths
   const endpointSelectItems = useMemo(
     () =>
-      endpointTypeOptions
+      manualTestEndpointOptions
         .filter(
           (option) =>
             !relayPaths || !option.path || relayPaths.includes(option.path)
@@ -379,7 +379,7 @@ function ChannelTestDialogContent({
 
   const resetState = useCallback(() => {
     batchStopRequestedRef.current = true
-    setEndpointType('auto')
+    setEndpointType('inherit')
     setIsStreamTest(false)
     setSearchTerm('')
     setTestResults({})
@@ -978,11 +978,11 @@ function ChannelTestDialogContent({
                 onValueChange={handleEndpointTypeChange}
                 id='endpoint-type'
                 className='w-full min-w-0'
-                placeholder={t('Auto detect (default)')}
+                placeholder={t('Follow test configuration')}
               />
               <p className='text-muted-foreground text-xs'>
                 {t(
-                  'Override the endpoint used for testing. Leave empty to auto detect.'
+                  'Follow the detection configuration, choose NewAPI default, or override the protocol for this test only. Protocols without streaming support use non-streaming requests.'
                 )}
               </p>
             </div>

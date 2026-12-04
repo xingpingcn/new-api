@@ -41,6 +41,10 @@ import {
   validateAdvancedCustomConfig,
 } from './advanced-custom'
 import { readTaskExtendPluginKeys } from './channel-plugin-extensions'
+import {
+  isTestEndpointType,
+  normalizeChannelTestEndpoint,
+} from './channel-test-options'
 import { supportsResponsesWebSocket } from './responses-websocket'
 
 // ============================================================================
@@ -224,6 +228,13 @@ export const channelFormSchema = z
     priority: z.number().optional(),
     weight: z.number().optional(),
     test_model: z.string().optional(),
+    test_endpoint_type: z
+      .string()
+      .optional()
+      .refine(
+        (value) => !value || value === 'inherit' || isTestEndpointType(value),
+        'Invalid channel test endpoint'
+      ),
     auto_ban: z.number().optional(),
     status: z.number(),
     status_code_mapping: z
@@ -456,6 +467,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   priority: 0,
   weight: 0,
   test_model: '',
+  test_endpoint_type: 'inherit',
   auto_ban: 1,
   status: CHANNEL_STATUS.ENABLED,
   status_code_mapping: '',
@@ -584,6 +596,7 @@ export function transformChannelToFormDefaults(
   let allowSpeed = false
   let claudeBetaQuery = false
   let ollamaOpenAIChat = false
+  let testEndpointType = 'inherit'
   let disableTaskPollingSleep = false
   let upstreamModelUpdateCheckEnabled = false
   let upstreamModelUpdateAutoSyncEnabled = false
@@ -611,6 +624,7 @@ export function transformChannelToFormDefaults(
       allowSpeed = parsed.allow_speed === true
       claudeBetaQuery = parsed.claude_beta_query === true
       ollamaOpenAIChat = parsed.ollama_openai_chat === true
+      testEndpointType = normalizeChannelTestEndpoint(parsed.test_endpoint_type)
       disableTaskPollingSleep = parsed.disable_task_polling_sleep === true
       upstreamModelUpdateCheckEnabled =
         parsed.upstream_model_update_check_enabled === true
@@ -652,6 +666,7 @@ export function transformChannelToFormDefaults(
     priority: channel.priority || 0,
     weight: channel.weight || 0,
     test_model: channel.test_model || '',
+    test_endpoint_type: testEndpointType,
     auto_ban: channel.auto_ban ?? 1,
     status: channel.status,
     status_code_mapping: channel.status_code_mapping || '',
@@ -797,6 +812,15 @@ function buildSettingsJSON(formData: ChannelFormValues): string {
   } else {
     delete settingsObj.aws_key_type
     delete settingsObj.aws_api_type
+  }
+
+  const testEndpointType = normalizeChannelTestEndpoint(
+    formData.test_endpoint_type
+  )
+  if (testEndpointType === 'inherit') {
+    delete settingsObj.test_endpoint_type
+  } else {
+    settingsObj.test_endpoint_type = testEndpointType
   }
 
   // Field passthrough controls:

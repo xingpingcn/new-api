@@ -200,6 +200,7 @@ import {
   supportsChannelPluginExtensions,
   supportsNewAPIUpstream,
 } from '../../lib/channel-plugin-extensions'
+import { channelTestEndpointOptions } from '../../lib/channel-test-options'
 import { getChannelTypeConfig } from '../../lib/channel-type-config'
 import {
   collectInvalidStatusCodeEntries,
@@ -360,6 +361,7 @@ const SENSITIVE_FORM_FIELDS = [
   'plugin_config',
   'plugin_routes',
   'plugin_config_draft',
+  'test_endpoint_type',
 ] satisfies (keyof ChannelFormValues)[]
 
 function parseSettingsRecord(
@@ -2419,6 +2421,53 @@ export function ChannelMutateDrawer({
             <FormMessage />
           </FormItem>
         )}
+      />
+
+      <FormField
+        control={form.control}
+        name='test_endpoint_type'
+        render={({ field }) => {
+          const options = channelTestEndpointOptions
+            .filter(
+              (option) =>
+                !boundTaskPlugin?.relayPaths ||
+                !option.path ||
+                boundTaskPlugin.relayPaths.includes(option.path)
+            )
+            .map((option) => ({ value: option.value, label: t(option.label) }))
+          return (
+            <FormItem>
+              <FormLabel>{t('Channel test protocol')}</FormLabel>
+              <Select
+                disabled={sensitiveLocked}
+                items={options}
+                value={field.value || 'inherit'}
+                onValueChange={field.onChange}
+              >
+                <FormControl>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                </FormControl>
+                <SelectContent alignItemWithTrigger={false}>
+                  <SelectGroup>
+                    {options.map((option) => (
+                      <SelectItem key={option.value} value={option.value}>
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+              <FormDescription>
+                {t(
+                  'Follow the global fallback, keep NewAPI detection, or force a protocol for this channel.'
+                )}
+              </FormDescription>
+              <FormMessage />
+            </FormItem>
+          )
+        }}
       />
 
       <FormField

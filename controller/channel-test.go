@@ -54,6 +54,69 @@ func normalizeChannelTestEndpoint(channel *model.Channel, endpointType string) s
 	return normalized
 }
 
+// resolveChannelTestEndpoint applies saved preferences only when requested. A global
+// preference replaces the Chat fallback after the existing model detection rules.
+// automatic remains true for global fallbacks so plugin route selection still applies.
+func resolveChannelTestEndpoint(channel *model.Channel, testModel, preference, globalEndpoint string) (endpointType, requestPath string, automatic bool) {
+	preference = strings.TrimSpace(preference)
+	fallback := ""
+	if preference == dto.ChannelTestEndpointInherit {
+		preference = strings.TrimSpace(channel.GetOtherSettings().TestEndpointType)
+		if !dto.IsValidChannelTestEndpoint(preference) {
+			preference = ""
+		}
+		if preference == "" {
+			fallback = strings.TrimSpace(globalEndpoint)
+		}
+	}
+	if preference == dto.ChannelTestEndpointAuto {
+		preference = ""
+	}
+	endpointType = normalizeChannelTestEndpoint(channel, preference)
+	automatic = endpointType == ""
+	requestPath = "/v1/chat/completions"
+
+	// 如果指定了端点类型，使用指定的端点类型
+	if endpointType != "" {
+		if endpointInfo, ok := common.GetDefaultEndpointInfo(constant.EndpointType(endpointType)); ok {
+			requestPath = endpointInfo.Path
+		}
+	} else {
+		// 如果没有指定端点类型，使用原有的自动检测逻辑
+
+		if strings.Contains(strings.ToLower(testModel), "rerank") {
+			requestPath = "/v1/rerank"
+		}
+
+		// 先判断是否为 Embedding 模型
+		if strings.Contains(strings.ToLower(testModel), "embedding") ||
+			strings.HasPrefix(testModel, "m3e") || // m3e 系列模型
+			strings.Contains(testModel, "bge-") || // bge 系列模型
+			strings.Contains(testModel, "embed") ||
+			channel.Type == constant.ChannelTypeMokaAI { // 其他 embedding 模型
+			requestPath = "/v1/embeddings" // 修改请求路径
+		}
+
+		// VolcEngine 图像生成模型
+		if channel.Type == constant.ChannelTypeVolcEngine && strings.Contains(testModel, "seedream") {
+			requestPath = "/v1/images/generations"
+		}
+
+		// responses-only models
+		if strings.Contains(strings.ToLower(testModel), "codex") {
+			requestPath = "/v1/responses"
+		}
+
+	}
+	if automatic && requestPath == "/v1/chat/completions" && fallback != "" && fallback != dto.ChannelTestEndpointAuto && fallback != string(constant.EndpointTypeOpenAI) {
+		if endpointInfo, ok := common.GetDefaultEndpointInfo(constant.EndpointType(fallback)); ok && dto.IsValidChannelTestEndpoint(fallback) {
+			endpointType = fallback
+			requestPath = endpointInfo.Path
+		}
+	}
+	return endpointType, strings.ReplaceAll(requestPath, "{model}", testModel), automatic
+}
+
 // providerTestEndpoints are the endpoints a task plugin channel test tries when
 // its plugin's relay routes do not serve the default one, in this order.
 var providerTestEndpoints = []constant.EndpointType{
@@ -147,50 +210,21 @@ func testChannelWithKey(ctx context.Context, channel *model.Channel, testUserID 
 		}
 	}
 
-	endpointType = normalizeChannelTestEndpoint(channel, endpointType)
+	endpointType, requestPath, automaticEndpoint := resolveChannelTestEndpoint(channel, testModel, endpointType,
+		model.CurrentRequestPolicy().Options[operation_setting.ChannelTestEndpointTypeOptionKey])
 
-	requestPath := "/v1/chat/completions"
-
-	// 如果指定了端点类型，使用指定的端点类型
-	if endpointType != "" {
-		if endpointInfo, ok := common.GetDefaultEndpointInfo(constant.EndpointType(endpointType)); ok {
-			requestPath = endpointInfo.Path
-		}
-	} else {
-		// 如果没有指定端点类型，使用原有的自动检测逻辑
-
-		if strings.Contains(strings.ToLower(testModel), "rerank") {
-			requestPath = "/v1/rerank"
-		}
-
-		// 先判断是否为 Embedding 模型
-		if strings.Contains(strings.ToLower(testModel), "embedding") ||
-			strings.HasPrefix(testModel, "m3e") || // m3e 系列模型
-			strings.Contains(testModel, "bge-") || // bge 系列模型
-			strings.Contains(testModel, "embed") ||
-			channel.Type == constant.ChannelTypeMokaAI { // 其他 embedding 模型
-			requestPath = "/v1/embeddings" // 修改请求路径
-		}
-
-		// VolcEngine 图像生成模型
-		if channel.Type == constant.ChannelTypeVolcEngine && strings.Contains(testModel, "seedream") {
-			requestPath = "/v1/images/generations"
-		}
-
-		// responses-only models
-		if strings.Contains(strings.ToLower(testModel), "codex") {
-			requestPath = "/v1/responses"
-		}
-
-	}
 	// A task plugin channel tests on an endpoint its relay routes serve for the
 	// model: the default one when they serve it, else the first they serve.
-	if providerChannel && endpointType == "" {
+	if providerChannel && automaticEndpoint {
 		if endpoint, ok := providerTestEndpoint(plugin.Meta, channel.GetOtherSettings().PluginRoutes, requestPath, testModel); ok {
 			endpointType = string(endpoint)
 			endpointInfo, _ := common.GetDefaultEndpointInfo(endpoint)
 			requestPath = strings.ReplaceAll(endpointInfo.Path, "{model}", testModel)
 		}
+	}
+	switch requestPath {
+	case "/v1/embeddings", "/v1/rerank", "/v1/images/generations", "/v1/responses/compact":
+		isStream = false
 	}
 	// Gemini 原生流式通过 URL action（:streamGenerateContent）表达而非请求体字段，
 	// GeminiChatRequest.IsStream 依据请求 URL 判定，合成请求路径需与生产入口保持一致
@@ -916,7 +950,11 @@ func TestChannel(c *gin.Context) {
 	//	}
 	//}()
 	testModel := c.Query("model")
-	endpointType := c.Query("endpoint_type")
+	endpointType := strings.TrimSpace(c.Query("endpoint_type"))
+	if endpointType != dto.ChannelTestEndpointInherit && !dto.IsValidChannelTestEndpoint(endpointType) {
+		common.ApiErrorT(c, "Invalid channel test endpoint")
+		return
+	}
 	isStream, _ := strconv.ParseBool(c.Query("stream"))
 	testUserID, err := resolveChannelTestUserID(c)
 	if err != nil {
@@ -978,7 +1016,7 @@ func testChannelForHealthCheck(ctx context.Context, channel *model.Channel, test
 	summary := channelTestSummary{}
 	isChannelEnabled := channel.Status == common.ChannelStatusEnabled
 	tik := time.Now()
-	result := testChannel(ctx, channel, testUserID, "", "", shouldUseStreamForAutomaticChannelTest(channel))
+	result := testChannel(ctx, channel, testUserID, "", dto.ChannelTestEndpointInherit, shouldUseStreamForAutomaticChannelTest(channel))
 	milliseconds := time.Since(tik).Milliseconds()
 	if ctx.Err() != nil {
 		return summary

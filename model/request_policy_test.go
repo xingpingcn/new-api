@@ -53,7 +53,7 @@ func TestRequestPolicyDatabaseMatrix(t *testing.T) {
 			common.SetMainDatabaseType(common.DatabaseType(dialect))
 			initCol()
 			t.Cleanup(func() {
-				require.NoError(t, db.Migrator().DropTable(&Option{}))
+				require.NoError(t, db.Migrator().DropTable(&Option{}, &SystemTask{}))
 				for k, v := range previousSnapshot.Options {
 					require.NoError(t, updateOptionMap(k, v))
 				}
@@ -66,7 +66,7 @@ func TestRequestPolicyDatabaseMatrix(t *testing.T) {
 				initCol()
 				require.NoError(t, sqlDB.Close())
 			})
-			require.NoError(t, db.AutoMigrate(&Option{}))
+			require.NoError(t, db.AutoMigrate(&Option{}, &SystemTask{}))
 			var version string
 			query := "SELECT version()"
 			if dialect == "sqlite" {
@@ -92,7 +92,15 @@ func TestRequestPolicyDatabaseMatrix(t *testing.T) {
 			LoadOptionsFromDatabase()
 			assert.Equal(t, "strict", CurrentRequestPolicy().Affinity.SessionMode)
 			assert.Equal(t, rules, CurrentRequestPolicy().Options["channel_affinity_setting.rules"], "a global mode never rewrites rule fields")
+			require.NoError(t, UpdateOption(operation_setting.ChannelTestEndpointTypeOptionKey, "openai-response"))
+			LoadOptionsFromDatabase()
+			assert.Equal(t, "openai-response", operation_setting.GetMonitorSetting().ChannelTestEndpointType)
+			assert.Equal(t, "openai-response", CurrentRequestPolicy().Options[operation_setting.ChannelTestEndpointTypeOptionKey])
 			snapshot := CurrentRequestPolicy()
+			for _, invalid := range []string{"unknown", "inherit", "/v1/responses"} {
+				assert.Error(t, UpdateRequestPolicyOptions(map[string]string{operation_setting.ChannelTestEndpointTypeOptionKey: invalid, "RetryTimes": "8"}))
+				assert.Same(t, snapshot, CurrentRequestPolicy())
+			}
 			assert.Error(t, UpdateRequestPolicyOptions(map[string]string{"channel_affinity_setting.session_mode": "unknown"}))
 			assert.Same(t, snapshot, CurrentRequestPolicy())
 			for _, value := range []string{"-1", "1.5", "bad", strconv.Itoa(math.MaxInt)} {
