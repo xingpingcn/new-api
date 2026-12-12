@@ -3165,6 +3165,16 @@
             "schema": {
               "type": "integer"
             }
+          },
+          {
+            "name": "stream",
+            "in": "query",
+            "description": "默认使用流式请求；不支持流式的端点使用非流式请求。传 false 可关闭流式。",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true
+            }
           }
         ],
         "responses": {

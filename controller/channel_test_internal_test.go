@@ -8,8 +8,10 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -24,6 +26,97 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func writeChannelChatTestResponse(w http.ResponseWriter, stream bool) {
+	if stream {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: {\"id\":\"probe\",\"object\":\"chat.completion.chunk\",\"model\":\"gpt-4o-mini\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"OK\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2}}\n\ndata: [DONE]\n\n")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = io.WriteString(w, `{"id":"probe","object":"chat.completion","model":"gpt-4o-mini","choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`)
+}
+
+func TestChannelTestStreamDefaults(t *testing.T) {
+	for _, tc := range []struct {
+		name, query, body string
+		multiKey, autoBan bool
+		wantStream        bool
+	}{
+		{name: "manual default", wantStream: true},
+		{name: "manual explicit stream", query: "?stream=true", wantStream: true},
+		{name: "manual explicit non-stream", query: "?stream=false"},
+		{name: "key default", multiKey: true, body: `{}`, wantStream: true},
+		{name: "key explicit stream", multiKey: true, body: `{"stream":true}`, wantStream: true},
+		{name: "key explicit non-stream", multiKey: true, body: `{"stream":false}`},
+		{name: "automatic ban", autoBan: true, wantStream: true},
+		{name: "automatic key ban", multiKey: true, autoBan: true, wantStream: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			userID := setupMultiKeyProbeTest(t)
+			requests := make(chan bool, 1)
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var request struct {
+					Stream bool `json:"stream"`
+				}
+				assert.NoError(t, common.DecodeJson(r.Body, &request))
+				requests <- request.Stream
+				if tc.autoBan {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusUnauthorized)
+					_, _ = io.WriteString(w, `{"error":{"message":"invalid api key","type":"invalid_request_error","code":"invalid_api_key"}}`)
+					return
+				}
+				writeChannelChatTestResponse(w, request.Stream)
+			}))
+			t.Cleanup(upstream.Close)
+			channel := &model.Channel{Name: t.Name(), Type: constant.ChannelTypeOpenAI, Key: "probe-key", Models: "gpt-4o-mini", Group: "default", Status: common.ChannelStatusEnabled, BaseURL: &upstream.URL, AutoBan: common.GetPointer(1)}
+			if tc.multiKey {
+				channel.ChannelInfo = model.ChannelInfo{IsMultiKey: true, MultiKeySize: 1}
+			}
+			require.NoError(t, channel.Insert())
+			t.Cleanup(func() { require.NoError(t, channel.Delete()) })
+			model.InitChannelCache()
+			if tc.autoBan {
+				selected := selectChannelsForAutomaticTest([]*model.Channel{channel}, operation_setting.ChannelTestModeAutoBanOnly)
+				summary := performChannelTests(context.Background(), selected, userID, true, 1, nil)
+				assert.Equal(t, channelTestSummary{Tested: 1, Failed: 1, Disabled: 1}, summary)
+				require.Eventually(t, func() bool {
+					stored, err := model.GetChannelById(channel.Id, true)
+					return err == nil && stored.Status == common.ChannelStatusAutoDisabled
+				}, time.Second, 10*time.Millisecond)
+			} else {
+				recorder := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(recorder)
+				c.Params = gin.Params{{Key: "id", Value: fmt.Sprint(channel.Id)}}
+				c.Set("id", userID)
+				c.Set("role", common.RoleRootUser)
+				if tc.multiKey {
+					c.Request = httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/channel/%d/keys/test", channel.Id), strings.NewReader(tc.body))
+					c.Request.Header.Set("Content-Type", "application/json")
+					TestChannelKeys(c)
+				} else {
+					c.Request = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/channel/test/%d%s", channel.Id, tc.query), nil)
+					TestChannel(c)
+				}
+				var response struct {
+					Success bool `json:"success"`
+					Data    struct {
+						Results []channelKeyTestResult `json:"results"`
+					} `json:"data"`
+				}
+				require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+				require.True(t, response.Success, recorder.Body.String())
+				if tc.multiKey {
+					require.Len(t, response.Data.Results, 1)
+					assert.True(t, response.Data.Results[0].TestSuccess)
+				}
+			}
+			require.Len(t, requests, 1)
+			assert.Equal(t, tc.wantStream, <-requests)
+		})
+	}
+}
 
 func setChannelTestFallback(t *testing.T, endpoint string) {
 	t.Helper()
@@ -74,12 +167,18 @@ func TestChannelConfiguredTestEndpoint(t *testing.T) {
 				assert.NoError(t, readErr)
 				assert.NoError(t, common.Unmarshal(data, &body))
 				probes <- probe{r.URL.Path, body}
-				w.Header().Set("Content-Type", "application/json")
+				stream, _ := body["stream"].(bool)
 				if r.URL.Path == "/v1/responses" {
+					if stream {
+						w.Header().Set("Content-Type", "text/event-stream")
+						_, _ = io.WriteString(w, "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_test\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"gpt-4o-mini\",\"output\":[],\"usage\":{\"input_tokens\":1,\"output_tokens\":1,\"total_tokens\":2}}}\n\n")
+						return
+					}
+					w.Header().Set("Content-Type", "application/json")
 					_, _ = w.Write([]byte(`{"id":"resp_test","object":"response","status":"completed","model":"gpt-4o-mini","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"OK"}]}],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`))
 					return
 				}
-				_, _ = w.Write([]byte(`{"id":"probe","object":"chat.completion","model":"gpt-4o-mini","choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`))
+				writeChannelChatTestResponse(w, stream)
 			}))
 			t.Cleanup(upstream.Close)
 			channel := &model.Channel{Name: t.Name(), Type: constant.ChannelTypeOpenAI, Key: "probe-key", Models: "gpt-4o-mini", Group: "default", Status: common.ChannelStatusEnabled, BaseURL: &upstream.URL, OtherSettings: tc.settings}
@@ -96,13 +195,14 @@ func TestChannelConfiguredTestEndpoint(t *testing.T) {
 					assert.Equal(t, 1, summary.Enabled)
 				}
 			} else {
-				result := testChannel(context.Background(), channel, userID, "", tc.manual, false)
+				result := testChannel(context.Background(), channel, userID, "", tc.manual, true)
 				require.NoError(t, result.localErr)
 				require.Nil(t, result.newAPIError)
 			}
 			require.Len(t, probes, 1)
 			actual := <-probes
 			assert.Equal(t, tc.wantPath, actual.path)
+			assert.Equal(t, true, actual.body["stream"])
 			if tc.wantPath == "/v1/responses" {
 				assert.Contains(t, actual.body, "input")
 				assert.NotContains(t, actual.body, "messages")

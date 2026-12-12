@@ -23,7 +23,7 @@ type channelKeyTestRequest struct {
 	KeyIndex     *int   `json:"key_index"`
 	Model        string `json:"model"`
 	EndpointType string `json:"endpoint_type"`
-	Stream       bool   `json:"stream"`
+	Stream       *bool  `json:"stream"`
 }
 
 // TestChannelKeys is protected by ChannelOperate in the management router.
@@ -95,7 +95,7 @@ func TestChannelKeys(c *gin.Context) {
 			common.ApiErrorT(c, "Channel credentials changed during testing. Please retry")
 			return
 		}
-		result, err := testChannelKeyAndUpdate(ctx, fresh, index, userID, request.Model, request.EndpointType, request.Stream, true, threshold)
+		result, err := testChannelKeyAndUpdate(ctx, fresh, index, userID, request.Model, request.EndpointType, request.Stream == nil || *request.Stream, true, threshold)
 		if err != nil {
 			if ctx.Err() == nil {
 				common.ApiErrorT(c, "Failed to test channel")
@@ -303,7 +303,7 @@ func testMultiKeyChannelHealth(ctx context.Context, channel *model.Channel, user
 		if fresh.GetKeyStatus(index) != status {
 			continue
 		}
-		result, err := testChannelKeyAndUpdate(ctx, fresh, index, userID, "", dto.ChannelTestEndpointInherit, shouldUseStreamForAutomaticChannelTest(fresh), allowDisable, disableThreshold)
+		result, err := testChannelKeyAndUpdate(ctx, fresh, index, userID, "", dto.ChannelTestEndpointInherit, true, allowDisable, disableThreshold)
 		if err != nil {
 			if !errors.Is(err, context.Canceled) {
 				common.SysError(fmt.Sprintf("multi-key test failed: channel_id=%d key_index=%d", channel.Id, index))

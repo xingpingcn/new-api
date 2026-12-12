@@ -154,7 +154,7 @@ test('manual tests follow configuration by default and a temporary native choice
     expect(get).toHaveBeenCalledWith(
       '/api/channel/test/9',
       expect.objectContaining({
-        params: { model: 'model-a', endpoint_type: 'inherit' },
+        params: { model: 'model-a', endpoint_type: 'inherit', stream: true },
       })
     )
   )
@@ -166,8 +166,70 @@ test('manual tests follow configuration by default and a temporary native choice
   await vi.waitFor(() =>
     expect(get).toHaveBeenCalledWith(
       '/api/channel/test/9',
-      expect.objectContaining({ params: { model: 'model-a' } })
+      expect.objectContaining({ params: { model: 'model-a', stream: true } })
     )
   )
   expect(put).not.toHaveBeenCalled()
+})
+
+test('streaming is enabled by default and switching it off sends an explicit false', async () => {
+  const get = vi.mocked(api.get)
+  get.mockResolvedValue({ data: { success: true, time: 0.1 } })
+  const user = userEvent.setup()
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ChannelsProvider>
+        <OpenDialog channel={channel(1)} />
+      </ChannelsProvider>
+    </QueryClientProvider>
+  )
+
+  const stream = await screen.findByRole('switch', { name: 'Stream Mode' })
+  expect(stream).toBeChecked()
+  await user.click(stream)
+  await user.click(screen.getByRole('button', { name: 'Test Connection' }))
+  await vi.waitFor(() =>
+    expect(get).toHaveBeenCalledWith(
+      '/api/channel/test/9',
+      expect.objectContaining({
+        params: { model: 'model-a', endpoint_type: 'inherit', stream: false },
+      })
+    )
+  )
+})
+
+test('an endpoint without streaming support disables streaming in the request', async () => {
+  const get = vi.mocked(api.get)
+  get.mockResolvedValue({ data: { success: true, time: 0.1 } })
+  const user = userEvent.setup()
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ChannelsProvider>
+        <OpenDialog channel={channel(1)} />
+      </ChannelsProvider>
+    </QueryClientProvider>
+  )
+
+  await user.click(
+    await screen.findByRole('combobox', { name: 'Endpoint Type' })
+  )
+  await user.click(
+    await screen.findByRole('option', { name: 'Embeddings (/v1/embeddings)' })
+  )
+  const stream = screen.getByRole('switch', { name: 'Stream Mode' })
+  expect(stream).not.toBeChecked()
+  expect(stream).toHaveAttribute('aria-disabled', 'true')
+  await user.click(screen.getByRole('button', { name: 'Test Connection' }))
+  await vi.waitFor(() =>
+    expect(get).toHaveBeenCalledWith(
+      '/api/channel/test/9',
+      expect.objectContaining({
+        params: {
+          model: 'model-a',
+          endpoint_type: 'embeddings',
+          stream: false,
+        },
+      })
+    )
+  )
 })

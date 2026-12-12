@@ -323,7 +323,7 @@ test('tests the selected key or every key and shows individual failures without 
       '/api/channel/7/keys/test',
       expect.objectContaining({
         key_index: 0,
-        stream: false,
+        stream: true,
         endpoint_type: 'inherit',
       }),
       expect.objectContaining({ signal: expect.any(AbortSignal) })
@@ -421,12 +421,14 @@ test('sends the chosen model, protocol and stream option and disables stream for
       name: 'OpenAI Responses (/v1/responses)',
     })
   )
-  await user.click(screen.getByRole('switch', { name: 'Stream Mode' }))
+  const stream = screen.getByRole('switch', { name: 'Stream Mode' })
+  expect(stream).toBeChecked()
+  await user.click(stream)
   await user.click(screen.getByRole('button', { name: 'Test All Keys' }))
   await waitFor(() =>
     expect(post).toHaveBeenCalledWith(
       '/api/channel/7/keys/test',
-      { model: 'gpt-4o-mini', endpoint_type: 'openai-response', stream: true },
+      { model: 'gpt-4o-mini', endpoint_type: 'openai-response', stream: false },
       expect.anything()
     )
   )

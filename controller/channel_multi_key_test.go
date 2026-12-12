@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -34,18 +35,21 @@ func setupMultiKeyProbeTest(t *testing.T) int {
 	previousMaster, previousCache, previousRedis, previousSQLite := common.IsMasterNode, common.MemoryCacheEnabled, common.RedisEnabled, common.SQLitePath
 	previousEnable, previousDisable, previousLog := common.AutomaticEnableChannelEnabled, common.AutomaticDisableChannelEnabled, common.LogConsumeEnabled
 	previousInterval := common.RequestInterval
+	previousStreamingTimeout := constant.StreamingTimeout
 	t.Cleanup(func() {
 		model.DB, model.LOG_DB = previousDB, previousLogDB
 		common.SetDatabaseTypes(previousType, previousLogType)
 		common.IsMasterNode, common.MemoryCacheEnabled, common.RedisEnabled, common.SQLitePath = previousMaster, previousCache, previousRedis, previousSQLite
 		common.AutomaticEnableChannelEnabled, common.AutomaticDisableChannelEnabled, common.LogConsumeEnabled = previousEnable, previousDisable, previousLog
 		common.RequestInterval = previousInterval
+		constant.StreamingTimeout = previousStreamingTimeout
 	})
 	t.Setenv("SQL_DSN", os.Getenv("TEST_CHANNEL_SQL_DSN"))
 	t.Setenv("LOG_SQL_DSN", "")
 	common.IsMasterNode, common.MemoryCacheEnabled, common.RedisEnabled = false, false, false
 	common.AutomaticEnableChannelEnabled, common.AutomaticDisableChannelEnabled, common.LogConsumeEnabled = true, true, false
 	common.RequestInterval = 0
+	constant.StreamingTimeout = 60
 	common.SQLitePath = filepath.Join(t.TempDir(), "channel-probe.db")
 	require.NoError(t, model.InitDB())
 	db := model.DB
@@ -70,11 +74,15 @@ func TestMultiKeyHealthCheckRecoversAutoDisabledKeys(t *testing.T) {
 			var mu sync.Mutex
 			var usedKeys []string
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var request struct {
+					Stream bool `json:"stream"`
+				}
+				assert.NoError(t, common.DecodeJson(r.Body, &request))
+				assert.True(t, request.Stream)
 				mu.Lock()
 				usedKeys = append(usedKeys, r.Header.Get("Authorization"))
 				mu.Unlock()
-				w.Header().Set("Content-Type", "application/json")
-				_, _ = w.Write([]byte(`{"id":"probe","object":"chat.completion","model":"gpt-4o-mini","choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`))
+				writeChannelChatTestResponse(w, request.Stream)
 			}))
 			t.Cleanup(upstream.Close)
 			channel := &model.Channel{
@@ -138,6 +146,11 @@ func TestMultiKeyHealthCheckPolicy(t *testing.T) {
 				var mu sync.Mutex
 				var probes []string
 				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					var request struct {
+						Stream bool `json:"stream"`
+					}
+					assert.NoError(t, common.DecodeJson(r.Body, &request))
+					assert.True(t, request.Stream)
 					key := r.Header.Get("Authorization")
 					mu.Lock()
 					probes = append(probes, key)
@@ -148,7 +161,7 @@ func TestMultiKeyHealthCheckPolicy(t *testing.T) {
 						_, _ = w.Write([]byte(`{"error":{"message":"invalid api key","type":"invalid_request_error","code":"invalid_api_key"}}`))
 						return
 					}
-					_, _ = w.Write([]byte(`{"id":"probe","object":"chat.completion","model":"gpt-4o-mini","choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`))
+					writeChannelChatTestResponse(w, request.Stream)
 				}))
 				t.Cleanup(upstream.Close)
 				autoBan := 1
@@ -197,6 +210,10 @@ func TestMultiKeyManualTestContract(t *testing.T) {
 	userID := setupMultiKeyProbeTest(t)
 	var probes []string
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Stream bool `json:"stream"`
+		}
+		assert.NoError(t, common.DecodeJson(r.Body, &request))
 		key := r.Header.Get("Authorization")
 		probes = append(probes, key)
 		w.Header().Set("Content-Type", "application/json")
@@ -205,7 +222,7 @@ func TestMultiKeyManualTestContract(t *testing.T) {
 			_, _ = w.Write([]byte(`{"error":{"message":"invalid synthetic-secret-b at ` + r.Host + `","type":"invalid_request_error","code":"invalid_api_key"}}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"id":"probe","object":"chat.completion","model":"gpt-4o-mini","choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`))
+		writeChannelChatTestResponse(w, request.Stream)
 	}))
 	t.Cleanup(upstream.Close)
 	channel := &model.Channel{Name: t.Name(), Type: 1, Key: "synthetic-secret-a\nsynthetic-secret-b\nsynthetic-secret-manual", Status: 1, Models: "gpt-4o-mini", Group: "default", BaseURL: &upstream.URL, AutoBan: common.GetPointer(1), ChannelInfo: model.ChannelInfo{IsMultiKey: true, MultiKeySize: 3, MultiKeyStatusList: map[int]int{0: 3, 2: 2}, MultiKeyDisabledReason: map[int]string{0: "quota", 2: "manual"}, MultiKeyDisabledTime: map[int]int64{0: 10, 2: 20}}}
